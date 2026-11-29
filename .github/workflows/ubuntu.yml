@@ -11,8 +11,6 @@ on:
 jobs:
   build_ubuntu:
     runs-on: ubuntu-latest
-    env:
-      EMULATOR_VERSION: '1.6.1'
     strategy:
       fail-fast: false # Disable the auto cancelling of all in-progress and queued jobs in the matrix if any job in the matrix fails.
       matrix:
@@ -35,9 +33,6 @@ jobs:
           - '**.targets'
           - '*.sh'
           - '*.sln'
-          emulator:
-          - 'src/Microsoft.Azure.SignalR.Emulator/.dockerignore'
-          - 'src/Microsoft.Azure.SignalR.Emulator/Dockerfile'
     - name: Update SubModules
       run: git submodule update --init --recursive
       if: steps.filter.outputs.src == 'true'
@@ -51,6 +46,48 @@ jobs:
         dotnet-version: '11.0.100'
     - name: Display dotnet version
       run: dotnet --version
+    - name: Build with dotnet
+      run:  "dotnet build AzureSignalR.sln /p:DisableNet461Tests=true"
+      if: steps.filter.outputs.src == 'true'
+    - name: Test
+      run: dotnet test --no-build --logger trx --results-directory "TestResults-ubuntu-${{ matrix.dotnet-version }}"
+    - name: Upload dotnet test results
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: dotnet-results-${{ matrix.dotnet-version }}
+        path: TestResults-ubuntu-${{ matrix.dotnet-version }}
+      # Use always() to always run this step to publish test results when there are test failures
+      if: ${{ always() }}
+
+  emulator_container:
+    name: Emulator container (${{ matrix.architecture }})
+    runs-on: ${{ matrix.os }}
+    env:
+      EMULATOR_VERSION: '1.6.1'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            architecture: amd64
+          - os: ubuntu-24.04-arm
+            architecture: arm64
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      id: filter
+      with:
+        filters: |
+          emulator:
+          - 'src/Microsoft.Azure.SignalR.Emulator/.dockerignore'
+          - 'src/Microsoft.Azure.SignalR.Emulator/Dockerfile'
+          - '.azure/pipelines/scripts/*Emulator*.ps1'
+          - '.azure/pipelines/templates/emulator*.yml'
+          - '.github/workflows/ubuntu.yml'
+    - name: Test emulator release integrity checks
+      shell: pwsh
+      run: ./.azure/pipelines/scripts/Test-EmulatorRelease.ps1
+      if: steps.filter.outputs.emulator == 'true'
     - name: Build emulator container
       run: |
         context="${RUNNER_TEMP}/emulator-container"
@@ -66,6 +103,7 @@ jobs:
           --file "${context}/Dockerfile" \
           --tag signalr-emulator:ci \
           "${context}"
+        test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' signalr-emulator:ci)" = 'linux/${{ matrix.architecture }}'
         docker run --rm --entrypoint sh signalr-emulator:ci \
           -c "test -d /root/.dotnet/tools/.store/microsoft.azure.signalr.emulator/${EMULATOR_VERSION}"
         version_output="$(docker run --rm --entrypoint asrs-emulator signalr-emulator:ci --version)"
@@ -86,15 +124,3 @@ jobs:
         docker logs "${container_id}"
         exit 1
       if: steps.filter.outputs.emulator == 'true'
-    - name: Build with dotnet
-      run:  "dotnet build AzureSignalR.sln /p:DisableNet461Tests=true"
-      if: steps.filter.outputs.src == 'true'
-    - name: Test
-      run: dotnet test --no-build --logger trx --results-directory "TestResults-ubuntu-${{ matrix.dotnet-version }}"
-    - name: Upload dotnet test results
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: dotnet-results-${{ matrix.dotnet-version }}
-        path: TestResults-ubuntu-${{ matrix.dotnet-version }}
-      # Use always() to always run this step to publish test results when there are test failures
-      if: ${{ always() }}
