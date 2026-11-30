@@ -24,10 +24,18 @@ try {
     $env:EMULATOR_CONTAINER_REPOSITORY = 'signalr/signalr-emulator'
     $package = Join-Path $scratch 'release/Microsoft.Azure.SignalR.Emulator.1.7.0.nupkg'
     $symbols = Join-Path $scratch 'release/Microsoft.Azure.SignalR.Emulator.1.7.0.symbols.nupkg'
-    $archive = Join-Path $scratch 'signalr-emulator.1.7.0.linux-amd64.tar'
     Set-Content $package 'package'
     Set-Content $symbols 'symbols'
-    Set-Content $archive 'image'
+    $images = foreach ($architecture in @('amd64', 'arm64')) {
+        $archive = Join-Path $scratch "signalr-emulator.1.7.0.linux-$architecture.tar"
+        Set-Content $archive "image-$architecture"
+        @{
+            archiveFile = [IO.Path]::GetFileName($archive)
+            archiveSha256 = (Get-FileHash $archive).Hash.ToLowerInvariant()
+            imageReference = "signalr-emulator-build:123-$architecture"
+            platform = "linux/$architecture"
+        }
+    }
     $metadata = @{
         buildId = $env:BUILD_BUILDID
         sourceVersion = $env:BUILD_SOURCEVERSION
@@ -35,12 +43,10 @@ try {
         packageFile = [IO.Path]::GetFileName($package)
         packageSha256 = (Get-FileHash $package).Hash.ToLowerInvariant()
         symbolsSha256 = (Get-FileHash $symbols).Hash.ToLowerInvariant()
-        archiveFile = [IO.Path]::GetFileName($archive)
-        archiveSha256 = (Get-FileHash $archive).Hash.ToLowerInvariant()
-        imageReference = 'signalr-emulator-build:123'
+        images = @($images)
     }
     foreach ($file in @('package-release.json', 'container-release.json')) {
-        $metadata | ConvertTo-Json | Set-Content (Join-Path $scratch $file)
+        $metadata | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $scratch $file)
     }
     foreach ($action in @('package', 'version', 'latest')) {
         & $prepare -ArtifactDirectory $scratch -Action $action
@@ -51,6 +57,15 @@ try {
     $env:BUILD_SOURCEVERSION = 'another-commit'
     Assert-Rejected { & $prepare -ArtifactDirectory $scratch -Action version } 'exact pipeline run'
     $env:BUILD_SOURCEVERSION = 'test-commit'
+    $metadata.images = @($images[0])
+    $metadata | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $scratch 'container-release.json')
+    Assert-Rejected { & $prepare -ArtifactDirectory $scratch -Action version } 'Expected tested AMD64 and ARM64 images'
+    $metadata.images = @($images[0], $images[0])
+    $metadata | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $scratch 'container-release.json')
+    Assert-Rejected { & $prepare -ArtifactDirectory $scratch -Action latest } 'Expected tested AMD64 and ARM64 images'
+    $metadata.images = @($images)
+    $metadata | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $scratch 'container-release.json')
+    # Changing ARM64 bytes must block publication even when AMD64 is unchanged.
     Add-Content $archive 'changed'
     Assert-Rejected { & $prepare -ArtifactDirectory $scratch -Action latest } 'does not match the bytes'
     Add-Content $package 'changed'
@@ -65,8 +80,7 @@ try {
     New-Item -ItemType Directory $imageDirectory | Out-Null
     $containerOutput = Join-Path $scratch 'container-artifact'
     New-Item -ItemType Directory $containerOutput | Out-Null
-    $archive = Join-Path $containerOutput $metadata.archiveFile
-    foreach ($helper in @('Prepare-EmulatorRelease.ps1', 'Verify-EmulatorContainer.ps1')) {
+    foreach ($helper in @('Prepare-EmulatorRelease.ps1', 'Join-EmulatorContainer.ps1', 'Verify-EmulatorContainer.ps1')) {
         Copy-Item (Join-Path $PSScriptRoot $helper) $scratch
         Add-Content (Join-Path $scratch $helper) '# Artifact copy used by the release test.'
     }
@@ -87,30 +101,38 @@ try {
         $packageMetadata[$key] = $metadata[$key]
     }
     $packageMetadata | ConvertTo-Json | Set-Content (Join-Path $scratch 'package-release.json')
-    function Save-TestImage {
+    function Save-TestImage([string] $Architecture) {
+        $archive = Join-Path $containerOutput "signalr-emulator.$($packageMetadata.version).linux-$Architecture.tar"
         $configPath = Join-Path $imageDirectory 'config.json'
         $configuration | ConvertTo-Json -Depth 4 | Set-Content $configPath
         $configFile = (Get-FileHash $configPath).Hash.ToLowerInvariant() + '.json'
         Copy-Item $configPath (Join-Path $imageDirectory $configFile)
-        ConvertTo-Json -InputObject @(@{ Config = $configFile; RepoTags = @('onebranch.azurecr.io/signalr-emulator-build:123') }) |
+        ConvertTo-Json -InputObject @(@{ Config = $configFile; RepoTags = @("onebranch.azurecr.io/signalr-emulator-build:123-$Architecture") }) |
             Set-Content (Join-Path $imageDirectory 'manifest.json')
         & tar -cf $archive -C $imageDirectory manifest.json $configFile
         if ($LASTEXITCODE -ne 0) { throw 'Could not create test image archive.' }
     }
-    Save-TestImage
+    foreach ($architecture in @('amd64', 'arm64')) {
+        $configuration.architecture = $architecture
+        Save-TestImage $architecture
+    }
     & $complete -PackageDirectory $scratch -OutputDirectory $containerOutput
     & $prepare -ArtifactDirectory $containerOutput -Action version
-    foreach ($helper in @('Prepare-EmulatorRelease.ps1', 'Verify-EmulatorContainer.ps1')) {
+    foreach ($helper in @('Prepare-EmulatorRelease.ps1', 'Join-EmulatorContainer.ps1', 'Verify-EmulatorContainer.ps1')) {
         if ((Get-FileHash (Join-Path $scratch $helper)).Hash -cne (Get-FileHash (Join-Path $containerOutput $helper)).Hash) {
             throw 'Container release helpers must preserve the package artifact bytes.'
         }
     }
+    $configuration.architecture = 'amd64'
+    Save-TestImage arm64
+    Assert-Rejected { & $complete -PackageDirectory $scratch -OutputDirectory $containerOutput } 'platform, version, source and package must match'
+    $configuration.architecture = 'arm64'
     $configuration.config.Labels.'com.azure.signalr.package.sha256' = 'wrong-package'
-    Save-TestImage
+    Save-TestImage arm64
     Assert-Rejected { & $complete -PackageDirectory $scratch -OutputDirectory $containerOutput } 'source and package must match'
     $configuration.config.Labels.'com.azure.signalr.package.sha256' = $metadata.packageSha256
     $configuration.config.Labels.'org.opencontainers.image.revision' = 'wrong-commit'
-    Save-TestImage
+    Save-TestImage arm64
     Assert-Rejected { & $complete -PackageDirectory $scratch -OutputDirectory $containerOutput } 'source and package must match'
 
     # Preview images remain test artifacts and cannot enter a production release.
@@ -120,8 +142,10 @@ try {
     $packageMetadata | ConvertTo-Json | Set-Content (Join-Path $scratch 'package-release.json')
     $configuration.config.Labels.'org.opencontainers.image.version' = $previewVersion
     $configuration.config.Labels.'org.opencontainers.image.revision' = $metadata.sourceVersion
-    $archive = Join-Path $containerOutput "signalr-emulator.$previewVersion.linux-amd64.tar"
-    Save-TestImage
+    foreach ($architecture in @('amd64', 'arm64')) {
+        $configuration.architecture = $architecture
+        Save-TestImage $architecture
+    }
     & $complete -PackageDirectory $scratch -OutputDirectory $containerOutput
     foreach ($previewAction in @('version', 'latest')) {
         Assert-Rejected { & $prepare -ArtifactDirectory $containerOutput -Action $previewAction } 'Invalid emulator release version'
