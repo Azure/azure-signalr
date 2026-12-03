@@ -2,10 +2,9 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 #if NET11_0_OR_GREATER
-using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 using Microsoft.AspNetCore.Http;
@@ -23,8 +22,9 @@ namespace Microsoft.Azure.SignalR
     internal class AuthRefreshMatcherPolicy : MatcherPolicy, IEndpointSelectorPolicy
     {
         private static readonly MethodInfo _createRefreshEndpointCoreMethodInfo = typeof(AuthRefreshMatcherPolicy).GetMethod(nameof(CreateRefreshEndpointCore), BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly ConditionalWeakTable<RouteEndpoint, Endpoint>.CreateValueCallback _createRefreshEndpointCallback = CreateRefreshEndpoint;
 
-        private readonly ConcurrentDictionary<Type, Endpoint> _refreshEndpointCache = new ConcurrentDictionary<Type, Endpoint>();
+        private readonly ConditionalWeakTable<RouteEndpoint, Endpoint> _refreshEndpointCache = new ConditionalWeakTable<RouteEndpoint, Endpoint>();
 
         public override int Order => 1;
 
@@ -56,10 +56,7 @@ namespace Microsoft.Azure.SignalR
                     // Only replace the refresh endpoint, leaving negotiate/connect endpoints untouched.
                     if (refreshMetadata != null && hubMetadata != null)
                     {
-                        if (!_refreshEndpointCache.TryGetValue(hubMetadata.HubType, out var newEndpoint))
-                        {
-                            newEndpoint = _refreshEndpointCache.GetOrAdd(hubMetadata.HubType, CreateRefreshEndpoint(hubMetadata.HubType, routeEndpoint));
-                        }
+                        var newEndpoint = _refreshEndpointCache.GetValue(routeEndpoint, _createRefreshEndpointCallback);
 
                         candidates.ReplaceEndpoint(i, newEndpoint, candidate.Values);
                     }
@@ -69,18 +66,16 @@ namespace Microsoft.Azure.SignalR
             return Task.CompletedTask;
         }
 
-        private Func<Type, Endpoint> CreateRefreshEndpoint(Type hubType, RouteEndpoint routeEndpoint)
+        private static Endpoint CreateRefreshEndpoint(RouteEndpoint routeEndpoint)
         {
-            var genericMethodInfo = _createRefreshEndpointCoreMethodInfo.MakeGenericMethod(hubType);
-            return type =>
-            {
-                return (Endpoint)genericMethodInfo.Invoke(this, new object[] { routeEndpoint });
-            };
+            var hubMetadata = routeEndpoint.Metadata.GetMetadata<HubMetadata>();
+            var genericMethodInfo = _createRefreshEndpointCoreMethodInfo.MakeGenericMethod(hubMetadata.HubType);
+            return (Endpoint)genericMethodInfo.Invoke(null, new object[] { routeEndpoint });
         }
 
         private static Endpoint CreateRefreshEndpointCore<THub>(RouteEndpoint routeEndpoint) where THub : Hub
         {
-            var routeEndpointBuilder = new RouteEndpointBuilder(async context =>
+            var routeEndpointBuilder = new RouteEndpointBuilder(static async context =>
             {
                 await ServiceRouteHelper.RefreshToService<THub>(context);
             },
