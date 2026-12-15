@@ -18,6 +18,8 @@ namespace Microsoft.Azure.SignalR.AspNet;
 /// </summary>
 public class ServiceOptions : IServiceEndpointOptions
 {
+    private ServiceEndpoint[] _endpoints = Array.Empty<ServiceEndpoint>();
+
     public ServiceOptions()
     {
         var count = ConfigurationManager.ConnectionStrings.Count;
@@ -59,7 +61,7 @@ public class ServiceOptions : IServiceEndpointOptions
         }
 
         ConnectionString = connectionString;
-        Endpoints = endpoints.ToArray();
+        _endpoints = endpoints.ToArray();
     }
 
     /// <summary>
@@ -132,7 +134,19 @@ public class ServiceOptions : IServiceEndpointOptions
     /// <summary>
     /// Customize the multiple endpoints used
     /// </summary>
-    public ServiceEndpoint[] Endpoints { get; set; }
+    public ServiceEndpoint[] Endpoints
+    {
+        get => _endpoints;
+        set
+        {
+            _endpoints = value;
+            EndpointsConfiguredExplicitly = value?.Length > 0;
+        }
+    }
+
+    internal bool EndpointsConfiguredExplicitly { get; private set; }
+
+    bool IServiceEndpointOptions.EndpointsConfiguredExplicitly => EndpointsConfiguredExplicitly;
 
     /// <summary>
     /// Gets or sets the initial number of connections per hub from SDK to Azure SignalR Service.

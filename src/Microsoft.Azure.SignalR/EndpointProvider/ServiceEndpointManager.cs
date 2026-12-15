@@ -43,7 +43,7 @@ internal class ServiceEndpointManager : ServiceEndpointManagerBase
     private void OnChange(ServiceOptions options)
     {
         Log.DetectConfigurationChanges(_logger);
-        ReloadServiceEndpointsAsync(ServiceEndpointUtility.Merge(options.ConnectionString, options.Endpoints));
+        ReloadServiceEndpointsAsync(ServiceEndpointUtility.Resolve(options.ConnectionString, options.Endpoints, options.EndpointsConfiguredExplicitly));
     }
 
     private Task ReloadServiceEndpointsAsync(IEnumerable<ServiceEndpoint> serviceEndpoints)

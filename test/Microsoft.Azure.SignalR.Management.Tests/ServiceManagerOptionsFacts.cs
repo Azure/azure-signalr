@@ -18,12 +18,6 @@ namespace Microsoft.Azure.SignalR.Management.Tests
         {
             Assert.Throws<NotImplementedException>(() => new ServiceManagerOptions
             {
-                ConnectionString = FakeEndpointUtils.GetFakeConnectionString(1).Single(),
-                ServiceEndpoints = FakeEndpointUtils.GetFakeEndpoint(1).ToArray()
-            }.ValidateOptions());
-
-            Assert.Throws<NotImplementedException>(() => new ServiceManagerOptions
-            {
                 ServiceEndpoints = FakeEndpointUtils.GetFakeEndpoint(2).ToArray()
             }.ValidateOptions());
         }
@@ -32,6 +26,11 @@ namespace Microsoft.Azure.SignalR.Management.Tests
         public void AllowSingleEndpointInTransientModeFact()
         {
             new ServiceManagerOptions { ServiceEndpoints = FakeEndpointUtils.GetFakeEndpoint(1).ToArray() }.ValidateOptions();
+            new ServiceManagerOptions
+            {
+                ConnectionString = FakeEndpointUtils.GetFakeConnectionString(1).Single(),
+                ServiceEndpoints = FakeEndpointUtils.GetFakeEndpoint(1).ToArray()
+            }.ValidateOptions();
         }
 
         [Fact]

@@ -255,7 +255,7 @@ public class RunAzureSignalRTests(ITestOutputHelper output) : VerifiableLoggedTe
 
                 var manager = hubConfig.Resolver.Resolve<IServiceEndpointManager>();
                 var endpoints = manager.Endpoints;
-                Assert.Equal(4, endpoints.Count);
+                Assert.Equal(3, endpoints.Count);
             }
         }
     }
@@ -264,7 +264,7 @@ public class RunAzureSignalRTests(ITestOutputHelper output) : VerifiableLoggedTe
     [InlineData(null, 3)]
     [InlineData("", 3)]
     [InlineData(ConnectionString2, 3)]
-    [InlineData(ConnectionString, 4)]
+    [InlineData(ConnectionString, 3)]
     public void TestRunAzureSignalRWithMultipleAppSettingsAndBothConnectionStringAndEndpointsCustomized(string customConnectionString, int expectedCount)
     {
         // Prepare the configuration
@@ -326,7 +326,7 @@ public class RunAzureSignalRTests(ITestOutputHelper output) : VerifiableLoggedTe
 
                 var manager = hubConfig.Resolver.Resolve<IServiceEndpointManager>();
                 var endpoints = manager.Endpoints;
-                Assert.Equal(4, endpoints.Count);
+                Assert.Equal(3, endpoints.Count);
             }
         }
     }
@@ -357,7 +357,7 @@ public class RunAzureSignalRTests(ITestOutputHelper output) : VerifiableLoggedTe
 
                 var manager = hubConfig.Resolver.Resolve<IServiceEndpointManager>();
                 var endpoints = manager.Endpoints;
-                Assert.Equal(4, endpoints.Count);
+                Assert.Equal(3, endpoints.Count);
             }
         }
     }
@@ -389,7 +389,7 @@ public class RunAzureSignalRTests(ITestOutputHelper output) : VerifiableLoggedTe
 
                 var manager = hubConfig.Resolver.Resolve<IServiceEndpointManager>();
                 var endpoints = manager.Endpoints;
-                Assert.Equal(4, endpoints.Count);
+                Assert.Equal(3, endpoints.Count);
             }
         }
     }
@@ -422,7 +422,7 @@ public class RunAzureSignalRTests(ITestOutputHelper output) : VerifiableLoggedTe
 
                 var manager = hubConfig.Resolver.Resolve<IServiceEndpointManager>();
                 var endpoints = manager.Endpoints;
-                Assert.Equal(4, endpoints.Count);
+                Assert.Equal(3, endpoints.Count);
 
                 var client = new HttpClient { BaseAddress = new Uri(ServiceUrl) };
                 var response = await client.GetAsync("/negotiate?endpoint=chosen");
