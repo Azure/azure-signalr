@@ -55,6 +55,7 @@ $packageFile = "Microsoft.Azure.SignalR.Emulator.$version.nupkg"
     symbolsSha256 = (Get-FileHash (Join-Path $directory "Microsoft.Azure.SignalR.Emulator.$version.symbols.nupkg") -Algorithm SHA256).Hash.ToLowerInvariant()
 } | ConvertTo-Json | Set-Content (Join-Path $output 'package-release.json') -Encoding utf8NoBOM
 Copy-Item (Join-Path $repoRoot 'src/Microsoft.Azure.SignalR.Emulator/Dockerfile') $output
+Copy-Item (Join-Path $PSScriptRoot 'Complete-EmulatorContainer.ps1') $output
 Copy-Item (Join-Path $PSScriptRoot 'Prepare-EmulatorRelease.ps1') $output
 Copy-Item (Join-Path $PSScriptRoot 'Join-EmulatorContainer.ps1') $output
 Copy-Item (Join-Path $PSScriptRoot 'Verify-EmulatorContainer.ps1') $output

@@ -75,15 +75,15 @@ try {
     Assert-Rejected { & $prepare -ArtifactDirectory $scratch -Action package } 'symbol package does not match'
 
     # OneBranch exports a Docker archive. Only accept the tested package's image.
-    $complete = Join-Path $PSScriptRoot 'Complete-EmulatorContainer.ps1'
     $imageDirectory = Join-Path $scratch 'saved-image'
     New-Item -ItemType Directory $imageDirectory | Out-Null
     $containerOutput = Join-Path $scratch 'container-artifact'
     New-Item -ItemType Directory $containerOutput | Out-Null
-    foreach ($helper in @('Prepare-EmulatorRelease.ps1', 'Join-EmulatorContainer.ps1', 'Verify-EmulatorContainer.ps1')) {
+    foreach ($helper in @('Complete-EmulatorContainer.ps1', 'Prepare-EmulatorRelease.ps1', 'Join-EmulatorContainer.ps1', 'Verify-EmulatorContainer.ps1')) {
         Copy-Item (Join-Path $PSScriptRoot $helper) $scratch
         Add-Content (Join-Path $scratch $helper) '# Artifact copy used by the release test.'
     }
+    $complete = Join-Path $scratch 'Complete-EmulatorContainer.ps1'
     $configuration = @{
         os = 'linux'
         architecture = 'amd64'
@@ -122,6 +122,9 @@ try {
         if ((Get-FileHash (Join-Path $scratch $helper)).Hash -cne (Get-FileHash (Join-Path $containerOutput $helper)).Hash) {
             throw 'Container release helpers must preserve the package artifact bytes.'
         }
+    }
+    if (Test-Path (Join-Path $containerOutput 'Complete-EmulatorContainer.ps1')) {
+        throw 'Container artifact must only include publication helpers.'
     }
     $configuration.architecture = 'amd64'
     Save-TestImage arm64
