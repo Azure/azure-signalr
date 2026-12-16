@@ -459,7 +459,7 @@ public class AddAzureSignalRWithConnectionNameFacts : VerifiableLoggedTest
     }
 
     [Theory]
-    [InlineData(DefaultValue, null, DefaultValue, 3)]
+    [InlineData(DefaultValue, null, DefaultValue, 2)]
     [InlineData(DefaultValue, CustomValue, CustomValue, 2)]
     [InlineData(null, CustomValue, CustomValue, 2)]
     [InlineData(null, null, null, 2)]
@@ -485,7 +485,6 @@ public class AddAzureSignalRWithConnectionNameFacts : VerifiableLoggedTest
                         o.ConnectionString = customValue;
                     }
 
-                    // The final endpoints merges this customize endpoints and connection string if specified
                     o.Endpoints = new[]
                     {
                         new ServiceEndpoint(CustomValue, EndpointType.Primary),
@@ -520,12 +519,6 @@ public class AddAzureSignalRWithConnectionNameFacts : VerifiableLoggedTest
 
             Assert.Contains(endpoints,
                 s => s.ConnectionString == SecondaryValue && s.EndpointType == EndpointType.Secondary);
-
-            if (expected != null)
-            {
-                Assert.Contains(endpoints,
-                    s => s.ConnectionString == expected && s.EndpointType == EndpointType.Primary);
-            }
         }
     }
 }

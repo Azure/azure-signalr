@@ -33,6 +33,7 @@ namespace Microsoft.Azure.SignalR.Management.Tests
                 Assert.Contains(new ServiceEndpoint(name, connectionString), actualEndpoints);
             }
             Assert.Null(options.ConnectionString);
+            Assert.False(options.ServiceEndpointsConfiguredExplicitly);
         }
 
         [Fact]
@@ -58,6 +59,7 @@ namespace Microsoft.Azure.SignalR.Management.Tests
                 Assert.Contains(new ServiceEndpoint(name, connStr), actualEndpoints);
             }
             Assert.Equal(connectionString, options.ConnectionString);
+            Assert.False(options.ServiceEndpointsConfiguredExplicitly);
         }
 
         [Fact]
@@ -78,6 +80,18 @@ namespace Microsoft.Azure.SignalR.Management.Tests
             Assert.Equal(app, options.ApplicationName);
             Assert.Equal(connStr, options.ConnectionString);
             Assert.Equal(endpoints, options.ServiceEndpoints);
+        }
+
+        [Fact]
+        public void ExplicitServiceEndpoints_AreMarkedExplicit()
+        {
+            var endpoints = FakeEndpointUtils.GetFakeEndpoint(2).ToArray();
+            var options = new ServiceManagerOptions
+            {
+                ServiceEndpoints = endpoints
+            };
+
+            Assert.True(options.ServiceEndpointsConfiguredExplicitly);
         }
     }
 }
