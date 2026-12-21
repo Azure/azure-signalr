@@ -1,5 +1,17 @@
 namespace Microsoft.Azure.SignalR.Management
 {
+    public partial class AzureSignalRConnectionNotFoundException : Microsoft.Azure.SignalR.Common.AzureSignalRException
+    {
+        public AzureSignalRConnectionNotFoundException() { }
+        public AzureSignalRConnectionNotFoundException(string message) { }
+        public AzureSignalRConnectionNotFoundException(string message, System.Exception innerException) { }
+    }
+    public partial class AzureSignalRConnectionUserMismatchException : Microsoft.Azure.SignalR.Common.AzureSignalRException
+    {
+        public AzureSignalRConnectionUserMismatchException() { }
+        public AzureSignalRConnectionUserMismatchException(string message) { }
+        public AzureSignalRConnectionUserMismatchException(string message, System.Exception innerException) { }
+    }
     public abstract partial class ClientManager
     {
         protected ClientManager() { }
@@ -88,6 +100,7 @@ namespace Microsoft.Azure.SignalR.Management
         public System.DateTimeOffset? AuthenticationExpiresOn { [System.Runtime.CompilerServices.CompilerGeneratedAttribute] get { throw null; } [System.Runtime.CompilerServices.CompilerGeneratedAttribute] set { } }
         public System.Collections.Generic.IEnumerable<System.Security.Claims.Claim>? Claims { [System.Runtime.CompilerServices.CompilerGeneratedAttribute] get { throw null; } [System.Runtime.CompilerServices.CompilerGeneratedAttribute] set { } }
         public System.TimeSpan TokenLifetime { [System.Runtime.CompilerServices.CompilerGeneratedAttribute] get { throw null; } [System.Runtime.CompilerServices.CompilerGeneratedAttribute] set { } }
+        public string? UserId { [System.Runtime.CompilerServices.CompilerGeneratedAttribute] get { throw null; } [System.Runtime.CompilerServices.CompilerGeneratedAttribute] set { } }
     }
     public sealed partial class RefreshConnectionAuthenticationResult
     {

@@ -113,21 +113,67 @@ namespace Microsoft.Azure.SignalR.Management.Tests
         }
 
         [Fact]
-        public async Task RefreshConnectionAuthenticationAsync_NonSuccessStatus_ThrowsAzureSignalRException()
+        public async Task RefreshConnectionAuthenticationAsync_UserIdWithClaims_ProjectsUserId()
         {
-            foreach (var status in new[] { AckStatus.Forbidden, AckStatus.NotFound, AckStatus.InternalServerError })
-            {
-                _lifetimeManagerMock
-                    .Setup(m => m.RefreshAuthAsync(ConnectionToken, It.IsAny<DateTimeOffset>(), It.IsAny<IEnumerable<Claim>>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(new RefreshAuthResult(status));
-                var hubContext = CreateHubContext();
+            var claims = new[] { new Claim("role", "admin") };
+            IEnumerable<Claim> projectedClaims = null;
+            _lifetimeManagerMock
+                .Setup(m => m.RefreshAuthAsync(ConnectionToken, DateTimeOffset.MaxValue, It.IsAny<IEnumerable<Claim>>(), It.IsAny<CancellationToken>()))
+                .Callback<string, DateTimeOffset, IEnumerable<Claim>, CancellationToken>((_, _, value, _) => projectedClaims = value)
+                .ReturnsAsync(new RefreshAuthResult(AckStatus.InternalServerError));
+            var hubContext = CreateHubContext();
 
-                await Assert.ThrowsAsync<AzureSignalRException>(
-                    () => hubContext.RefreshConnectionAuthenticationAsync(ConnectionToken, new RefreshConnectionAuthenticationOptions
-                    {
-                        AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
-                    }));
-            }
+            await Assert.ThrowsAsync<AzureSignalRException>(
+                () => hubContext.RefreshConnectionAuthenticationAsync(ConnectionToken, new RefreshConnectionAuthenticationOptions
+                {
+                    Claims = claims,
+                    UserId = "alice",
+                }));
+
+            var projectedClaimArray = projectedClaims.ToArray();
+            Assert.Contains(projectedClaimArray, claim => claim.Type == Constants.ClaimType.UserId && claim.Value == "alice");
+            Assert.Contains(projectedClaimArray, claim => claim.Type == "role" && claim.Value == "admin");
+        }
+
+        [Fact]
+        public async Task RefreshConnectionAuthenticationAsync_UserIdWithoutClaims_PreservesExistingClaims()
+        {
+            _lifetimeManagerMock
+                .Setup(m => m.RefreshAuthAsync(ConnectionToken, DateTimeOffset.MaxValue, null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new RefreshAuthResult(AckStatus.InternalServerError));
+            var hubContext = CreateHubContext();
+
+            await Assert.ThrowsAsync<AzureSignalRException>(
+                () => hubContext.RefreshConnectionAuthenticationAsync(ConnectionToken, new RefreshConnectionAuthenticationOptions
+                {
+                    UserId = "alice",
+                }));
+
+            _lifetimeManagerMock.Verify(
+                m => m.RefreshAuthAsync(ConnectionToken, DateTimeOffset.MaxValue, null, It.IsAny<CancellationToken>()),
+                Times.Once);
+        }
+
+        [Theory]
+        [InlineData((int)AckStatus.Forbidden, typeof(AzureSignalRConnectionUserMismatchException))]
+        [InlineData((int)AckStatus.NotFound, typeof(AzureSignalRConnectionNotFoundException))]
+        [InlineData((int)AckStatus.InternalServerError, typeof(AzureSignalRException))]
+        public async Task RefreshConnectionAuthenticationAsync_NonSuccessStatus_ThrowsExpectedException(int statusValue, Type expectedExceptionType)
+        {
+            var status = (AckStatus)statusValue;
+            _lifetimeManagerMock
+                .Setup(m => m.RefreshAuthAsync(ConnectionToken, It.IsAny<DateTimeOffset>(), It.IsAny<IEnumerable<Claim>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new RefreshAuthResult(status));
+            var hubContext = CreateHubContext();
+
+            var exception = await Record.ExceptionAsync(
+                () => hubContext.RefreshConnectionAuthenticationAsync(ConnectionToken, new RefreshConnectionAuthenticationOptions
+                {
+                    AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
+                }));
+
+            Assert.IsAssignableFrom<AzureSignalRException>(exception);
+            Assert.IsType(expectedExceptionType, exception);
         }
 
         [Fact]
@@ -307,14 +353,14 @@ namespace Microsoft.Azure.SignalR.Management.Tests
         }
 
         [Fact]
-        public async Task GetConnectionClaimsAsync_NotFound_ThrowsAzureSignalRException()
+        public async Task GetConnectionClaimsAsync_NotFound_ThrowsConnectionNotFoundException()
         {
             _lifetimeManagerMock
                 .Setup(m => m.GetConnectionClaimsAsync(ConnectionToken, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new GetConnectionClaimsResult(AckStatus.NotFound));
             var hubContext = CreateHubContext();
 
-            await Assert.ThrowsAsync<AzureSignalRException>(
+            await Assert.ThrowsAsync<AzureSignalRConnectionNotFoundException>(
                 () => hubContext.GetConnectionClaimsAsync(ConnectionToken));
         }
 

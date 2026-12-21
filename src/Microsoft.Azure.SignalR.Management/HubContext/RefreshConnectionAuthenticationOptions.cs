@@ -29,6 +29,12 @@ public sealed class RefreshConnectionAuthenticationOptions
     public IEnumerable<Claim>? Claims { get; set; }
 
     /// <summary>
+    /// Gets or sets the user ID represented by <see cref="Claims"/>. The value must match the existing connection user ID.
+    /// When <see cref="Claims"/> is null, the existing claims and user ID are preserved.
+    /// </summary>
+    public string? UserId { get; set; }
+
+    /// <summary>
     /// Gets or sets the maximum lifetime of the refreshed service access token. Default value is one hour.
     /// </summary>
     public TimeSpan TokenLifetime { get; set; } = Constants.Periods.DefaultAccessTokenLifetime;

@@ -45,7 +45,8 @@ internal static class ConnectionAuthenticationHelper
             throw new ArgumentOutOfRangeException(nameof(options), $"{nameof(RefreshConnectionAuthenticationOptions.TokenLifetime)} must be a positive value.");
         }
 
-        var result = await lifetimeManager.RefreshAuthAsync(connectionToken, utcExpireTime, options.Claims, cancellationToken);
+        var claims = ProjectClaims(options);
+        var result = await lifetimeManager.RefreshAuthAsync(connectionToken, utcExpireTime, claims, cancellationToken);
         ThrowOnNonSuccess(result.Status);
 
         if (result.Claims == null || result.Claims.Count == 0)
@@ -67,6 +68,19 @@ internal static class ConnectionAuthenticationHelper
             accessTokenLifetime);
         var tokenLifetimeSeconds = (int)accessTokenLifetime.TotalSeconds;
         return new RefreshConnectionAuthenticationResult(accessToken, tokenLifetimeSeconds);
+    }
+
+    private static IEnumerable<Claim> ProjectClaims(RefreshConnectionAuthenticationOptions options)
+    {
+        var claims = options.Claims;
+        if (claims == null)
+        {
+            return null;
+        }
+
+        return options.UserId == null
+            ? claims
+            : ClaimsUtility.BuildJwtClaims(null, options.UserId, () => claims);
     }
 
     private static TimeSpan ComputeAccessTokenLifetime(IReadOnlyList<Claim> claims, DateTimeOffset requestedExpireTime, TimeSpan configuredTokenLifetime)
@@ -117,9 +131,9 @@ internal static class ConnectionAuthenticationHelper
             case AckStatus.Ok:
                 return;
             case AckStatus.Forbidden:
-                throw new AzureSignalRException("The refreshed token resolves to a different user (ConnectionUserMismatch).");
+                throw new AzureSignalRConnectionUserMismatchException();
             case AckStatus.NotFound:
-                throw new AzureSignalRException("The target connection was not found, is disconnected, or uses an unsupported negotiate version.");
+                throw new AzureSignalRConnectionNotFoundException();
             case AckStatus.Timeout:
                 throw new AzureSignalRException("The operation timed out before the service acknowledged it.");
             default:
