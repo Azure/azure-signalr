@@ -79,7 +79,8 @@ public class RefreshAuthE2ETests
                 new RefreshConnectionAuthenticationOptions
                 {
                     AuthenticationExpiresOn = expireTime,
-                    Claims = CreateClaims(UserId, "admin", refreshedMarker),
+                    UserId = UserId,
+                    Claims = CreateApplicationClaims("admin", refreshedMarker),
                 }).OrTimeout();
 
             Assert.False(string.IsNullOrEmpty(refreshResult.AccessToken));
@@ -101,6 +102,56 @@ public class RefreshAuthE2ETests
             await hubContext.Clients.Client(connectionId).SendAsync(method, message).OrTimeout();
             Assert.Equal(message, await received.Task.OrTimeout());
             Assert.Equal(connectionId, connection.ConnectionId);
+        }
+        finally
+        {
+            try
+            {
+                await connection.DisposeAsync();
+            }
+            finally
+            {
+                await hubContext.DisposeAsync();
+            }
+        }
+    }
+
+    [ConditionalTheory]
+    [SkipIfConnectionStringNotPresent]
+    [MemberData(nameof(TransportTypes))]
+    public async Task TestRefreshConnectionAuthenticationClearsApplicationClaims(ServiceTransportType serviceTransportType)
+    {
+        var initialMarker = $"initial-{Guid.NewGuid():N}";
+        using var serviceManager = GenerateServiceManager(serviceTransportType);
+        var hubContext = await serviceManager.CreateHubContextAsync(HubName, default);
+        var tokenCapture = new ConnectionTokenCaptureHandler();
+        var negotiation = await hubContext.NegotiateAsync(
+            new NegotiationOptions
+            {
+                UserId = UserId,
+                Claims = CreateClaims(UserId, "user", initialMarker),
+            },
+            default).OrTimeout();
+        var connection = CreateHubConnection(negotiation.Url, negotiation.AccessToken, tokenCapture);
+
+        try
+        {
+            await connection.StartAsync().OrTimeout();
+            var connectionToken = await tokenCapture.ConnectionToken.OrTimeout();
+
+            var refreshResult = await hubContext.RefreshConnectionAuthenticationAsync(
+                connectionToken,
+                new RefreshConnectionAuthenticationOptions
+                {
+                    AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
+                    UserId = UserId,
+                    Claims = Array.Empty<Claim>(),
+                }).OrTimeout();
+
+            Assert.False(string.IsNullOrEmpty(refreshResult.AccessToken));
+            var refreshedClaims = await hubContext.GetConnectionClaimsAsync(connectionToken).OrTimeout();
+            Assert.DoesNotContain(refreshedClaims.Claims, c => c.Type == MarkerClaimType);
+            Assert.DoesNotContain(refreshedClaims.Claims, c => c.Type == ClaimTypes.Role);
         }
         finally
         {
@@ -196,16 +247,16 @@ public class RefreshAuthE2ETests
             var connectionId = connection.ConnectionId;
             var connectionToken = await tokenCapture.ConnectionToken.OrTimeout();
 
-            var exception = await Assert.ThrowsAsync<AzureSignalRException>(() =>
+            var exception = await Assert.ThrowsAsync<AzureSignalRConnectionUserMismatchException>(() =>
                 hubContext.RefreshConnectionAuthenticationAsync(
                     connectionToken,
                     new RefreshConnectionAuthenticationOptions
                     {
                         AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
-                        Claims = CreateClaims("bob", "admin", $"rejected-{Guid.NewGuid():N}"),
+                        UserId = "bob",
+                        Claims = CreateApplicationClaims("admin", $"rejected-{Guid.NewGuid():N}"),
                     }).OrTimeout());
 
-            Assert.Contains("different user", exception.Message, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(connectionId, connection.ConnectionId);
 
             var claims = await hubContext.GetConnectionClaimsAsync(connectionToken).OrTimeout();
@@ -234,16 +285,15 @@ public class RefreshAuthE2ETests
 
         try
         {
-            var exception = await Assert.ThrowsAsync<AzureSignalRException>(() =>
+            await Assert.ThrowsAsync<AzureSignalRConnectionNotFoundException>(() =>
                 hubContext.RefreshConnectionAuthenticationAsync(
                     $"unknown-{Guid.NewGuid():N}",
                     new RefreshConnectionAuthenticationOptions
                     {
                         AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
-                        Claims = CreateClaims(UserId, "user", "unknown"),
+                        UserId = UserId,
+                        Claims = CreateApplicationClaims("user", "unknown"),
                     }).OrTimeout());
-
-            Assert.Contains("not found", exception.Message, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -330,7 +380,8 @@ public class RefreshAuthE2ETests
             var result = await hubContext.RefreshConnectionAuthenticationAsync(connectionToken,
                 new RefreshConnectionAuthenticationOptions
                 {
-                    Claims = CreateClaims(UserId, "admin", refreshedMarker),
+                    UserId = UserId,
+                    Claims = CreateApplicationClaims("admin", refreshedMarker),
                     AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
                     TokenLifetime = TimeSpan.FromMinutes(5),
                 }, context.RequestAborted);
@@ -456,6 +507,11 @@ public class RefreshAuthE2ETests
     private static List<Claim> CreateClaims(string userId, string role, string marker) =>
     [
         new Claim(ClaimTypes.NameIdentifier, userId),
+        .. CreateApplicationClaims(role, marker),
+    ];
+
+    private static List<Claim> CreateApplicationClaims(string role, string marker) =>
+    [
         new Claim(ClaimTypes.Role, role),
         new Claim(MarkerClaimType, marker),
     ];
