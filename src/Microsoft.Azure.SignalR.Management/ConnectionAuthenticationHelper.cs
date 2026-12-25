@@ -44,6 +44,10 @@ internal static class ConnectionAuthenticationHelper
         {
             throw new ArgumentOutOfRangeException(nameof(options), $"{nameof(RefreshConnectionAuthenticationOptions.TokenLifetime)} must be a positive value.");
         }
+        if (options.UserId != null && options.Claims == null)
+        {
+            throw new ArgumentException($"{nameof(RefreshConnectionAuthenticationOptions.Claims)} must not be null when {nameof(RefreshConnectionAuthenticationOptions.UserId)} is specified. To clear all application claims, explicitly provide an empty collection.", nameof(options));
+        }
 
         var claims = ProjectClaims(options);
         var result = await lifetimeManager.RefreshAuthAsync(connectionToken, utcExpireTime, claims, cancellationToken);
@@ -73,10 +77,6 @@ internal static class ConnectionAuthenticationHelper
     private static IEnumerable<Claim> ProjectClaims(RefreshConnectionAuthenticationOptions options)
     {
         var claims = options.Claims;
-        if (claims == null)
-        {
-            return null;
-        }
 
         return options.UserId == null
             ? claims
