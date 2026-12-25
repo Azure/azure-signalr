@@ -136,22 +136,21 @@ namespace Microsoft.Azure.SignalR.Management.Tests
         }
 
         [Fact]
-        public async Task RefreshConnectionAuthenticationAsync_UserIdWithoutClaims_PreservesExistingClaims()
+        public async Task RefreshConnectionAuthenticationAsync_UserIdWithoutClaims_ThrowsArgumentExceptionWithoutSendingRequest()
         {
-            _lifetimeManagerMock
-                .Setup(m => m.RefreshAuthAsync(ConnectionToken, DateTimeOffset.MaxValue, null, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new RefreshAuthResult(AckStatus.InternalServerError));
             var hubContext = CreateHubContext();
 
-            await Assert.ThrowsAsync<AzureSignalRException>(
+            var exception = await Assert.ThrowsAsync<ArgumentException>(
                 () => hubContext.RefreshConnectionAuthenticationAsync(ConnectionToken, new RefreshConnectionAuthenticationOptions
                 {
                     UserId = "alice",
                 }));
 
+            Assert.Equal("options", exception.ParamName);
+            Assert.Contains("empty collection", exception.Message);
             _lifetimeManagerMock.Verify(
-                m => m.RefreshAuthAsync(ConnectionToken, DateTimeOffset.MaxValue, null, It.IsAny<CancellationToken>()),
-                Times.Once);
+                m => m.RefreshAuthAsync(It.IsAny<string>(), It.IsAny<DateTimeOffset>(), It.IsAny<IEnumerable<Claim>>(), It.IsAny<CancellationToken>()),
+                Times.Never);
         }
 
         [Theory]

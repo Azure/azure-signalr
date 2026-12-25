@@ -24,13 +24,15 @@ public sealed class RefreshConnectionAuthenticationOptions
     public DateTimeOffset? AuthenticationExpiresOn { get; set; }
 
     /// <summary>
-    /// Gets or sets the projected application claims. When null, the existing claims are preserved.
+    /// Gets or sets the projected application claims. For a connection with a user ID, provide a non-null collection
+    /// and the matching <see cref="UserId"/>. To clear all application claims on such a connection, provide an
+    /// empty collection explicitly.
     /// </summary>
     public IEnumerable<Claim>? Claims { get; set; }
 
     /// <summary>
     /// Gets or sets the user ID represented by <see cref="Claims"/>. The value must match the existing connection user ID.
-    /// When <see cref="Claims"/> is null, the existing claims and user ID are preserved.
+    /// When this property is set, <see cref="Claims"/> must not be null.
     /// </summary>
     public string? UserId { get; set; }
 
