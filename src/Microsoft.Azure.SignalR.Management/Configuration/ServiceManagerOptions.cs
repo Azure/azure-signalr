@@ -17,6 +17,8 @@ namespace Microsoft.Azure.SignalR.Management;
 /// </summary>
 public class ServiceManagerOptions
 {
+    private ServiceEndpoint[]? _serviceEndpoints;
+
     /// <summary>
     /// Gets or sets the ApplicationName which will be prefixed to each hub name
     /// </summary>
@@ -35,7 +37,23 @@ public class ServiceManagerOptions
     /// <summary>
     /// Gets or sets multiple service endpoints of Azure SignalR Service instances.
     /// </summary>
-    public ServiceEndpoint[]? ServiceEndpoints { get; set; }
+    public ServiceEndpoint[]? ServiceEndpoints
+    {
+        get => _serviceEndpoints;
+        set
+        {
+            _serviceEndpoints = value;
+            ServiceEndpointsConfiguredExplicitly = value?.Length > 0;
+        }
+    }
+
+    internal bool ServiceEndpointsConfiguredExplicitly { get; private set; }
+
+    internal void SetServiceEndpointsFromConfiguration(ServiceEndpoint[]? endpoints)
+    {
+        _serviceEndpoints = endpoints;
+        ServiceEndpointsConfiguredExplicitly = false;
+    }
 
     /// <summary>
     /// Gets or sets the proxy used when ServiceManager will attempt to connect to Azure SignalR Service.
@@ -90,10 +108,18 @@ public class ServiceManagerOptions
         // forbid multiple endpoints in transient mode.
         if (ServiceTransportType == ServiceTransportType.Transient)
         {
-            var count = ConnectionString == null ? 0 : 1;
-            if (ServiceEndpoints != null)
+            var count = 0;
+            if (ServiceEndpointsConfiguredExplicitly)
             {
                 count += ServiceEndpoints.Length;
+            }
+            else
+            {
+                count += string.IsNullOrWhiteSpace(ConnectionString) ? 0 : 1;
+                if (ServiceEndpoints != null)
+                {
+                    count += ServiceEndpoints.Length;
+                }
             }
             if (count > 1)
             {

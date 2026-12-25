@@ -6,6 +6,7 @@ namespace Microsoft.Azure.SignalR
     internal interface IServiceEndpointOptions
     {
         ServiceEndpoint[] Endpoints { get; }
+        bool EndpointsConfiguredExplicitly { get; }
         string ApplicationName { get; }
         string ConnectionString { get; }
         int InitialHubServerConnectionCount { get; }

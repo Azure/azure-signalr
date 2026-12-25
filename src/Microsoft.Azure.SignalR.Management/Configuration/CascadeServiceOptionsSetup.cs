@@ -16,7 +16,14 @@ namespace Microsoft.Azure.SignalR.Management
         {
             target.ConnectionString = source.ConnectionString;
             target.ApplicationName = source.ApplicationName;
-            target.Endpoints = source.ServiceEndpoints;
+            if (source.ServiceEndpointsConfiguredExplicitly)
+            {
+                target.Endpoints = source.ServiceEndpoints;
+            }
+            else
+            {
+                target.SetEndpointsFromConfiguration(source.ServiceEndpoints);
+            }
             target.Proxy = source.Proxy;
             target.InitialHubServerConnectionCount = source.ConnectionCount;
         }

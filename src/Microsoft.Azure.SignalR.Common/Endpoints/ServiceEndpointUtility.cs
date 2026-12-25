@@ -7,8 +7,18 @@ namespace Microsoft.Azure.SignalR;
 
 internal static class ServiceEndpointUtility
 {
-    public static IEnumerable<ServiceEndpoint> Merge(string connectionString, IEnumerable<ServiceEndpoint> endpoints)
+    public static IEnumerable<ServiceEndpoint> Resolve(string connectionString, IEnumerable<ServiceEndpoint> endpoints, bool endpointsConfiguredExplicitly)
     {
+        if (endpointsConfiguredExplicitly && endpoints != null)
+        {
+            foreach (var endpoint in endpoints)
+            {
+                yield return endpoint;
+            }
+
+            yield break;
+        }
+
         if (!string.IsNullOrEmpty(connectionString))
         {
             yield return new ServiceEndpoint(connectionString);
