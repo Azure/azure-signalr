@@ -8,11 +8,11 @@ using Microsoft.Azure.SignalR.Common;
 namespace Microsoft.Azure.SignalR.Management;
 
 /// <summary>
-/// The exception thrown when refreshed authentication resolves to a different user than the existing connection.
+/// The exception thrown when the connection has no user ID or refreshed authentication does not resolve to the same user ID.
 /// </summary>
 public class AzureSignalRConnectionUserMismatchException : AzureSignalRException
 {
-    internal const string DefaultMessage = "The refreshed token resolves to a different user.";
+    internal const string DefaultMessage = "Authentication refresh was denied because the refreshed identity could not be matched to the connection's user. A matching nonempty user ID is required. Reconnect if the connection has no user ID.";
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AzureSignalRConnectionUserMismatchException"/> class.

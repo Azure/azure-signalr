@@ -201,17 +201,8 @@ public class RefreshAuthE2ETests
                 AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
             };
 
-            if (hasUserId)
-            {
-                await Assert.ThrowsAsync<AzureSignalRConnectionUserMismatchException>(
-                    () => hubContext.RefreshConnectionAuthenticationAsync(connectionToken, options).OrTimeout());
-            }
-            else
-            {
-                var refreshResult = await hubContext.RefreshConnectionAuthenticationAsync(connectionToken, options).OrTimeout();
-                Assert.False(string.IsNullOrEmpty(refreshResult.AccessToken));
-                Assert.InRange(refreshResult.TokenLifetimeSeconds, 1, 600);
-            }
+            await Assert.ThrowsAsync<AzureSignalRConnectionUserMismatchException>(
+                () => hubContext.RefreshConnectionAuthenticationAsync(connectionToken, options).OrTimeout());
             Assert.Equal(connectionId, connection.ConnectionId);
 
             var claims = await hubContext.GetConnectionClaimsAsync(connectionToken).OrTimeout();

@@ -173,6 +173,7 @@ namespace Microsoft.Azure.SignalR.Management.Tests
 
             Assert.IsAssignableFrom<AzureSignalRException>(exception);
             Assert.IsType(expectedExceptionType, exception);
+            _endpointManagerMock.Verify(m => m.GetEndpointProvider(It.IsAny<ServiceEndpoint>()), Times.Never);
         }
 
         [Fact]

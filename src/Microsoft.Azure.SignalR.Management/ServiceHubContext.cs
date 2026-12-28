@@ -49,7 +49,7 @@ namespace Microsoft.Azure.SignalR.Management
         /// then returns a refreshed service access token for the client.
         /// </summary>
         /// <param name="connectionToken">The connection token (the <c>id</c> from the client-facing refresh endpoint).</param>
-        /// <param name="options">The refresh options. When null, the existing authentication expiration and claims are preserved, and the default service-token lifetime is used.</param>
+        /// <param name="options">The refresh options, including claims that resolve to the existing connection's nonempty user ID.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         public virtual Task<RefreshConnectionAuthenticationResult> RefreshConnectionAuthenticationAsync(string connectionToken, RefreshConnectionAuthenticationOptions options = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
 
