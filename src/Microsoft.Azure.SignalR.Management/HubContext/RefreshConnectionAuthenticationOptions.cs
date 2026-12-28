@@ -24,7 +24,8 @@ public sealed class RefreshConnectionAuthenticationOptions
     public DateTimeOffset? AuthenticationExpiresOn { get; set; }
 
     /// <summary>
-    /// Gets or sets the replacement application claims. Supply claims that resolve to the existing connection user ID.
+    /// Gets or sets the replacement application claims. If UserId is omitted, Claims must identify the existing connection user.
+    /// To clear application claims on a connection negotiated with an explicit user ID, supply the matching UserId and an explicitly empty collection.
     /// </summary>
     public IEnumerable<Claim>? Claims { get; set; }
 
