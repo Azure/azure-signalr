@@ -4,9 +4,13 @@
 #if NET11_0_OR_GREATER
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Security.Claims;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,10 +23,13 @@ using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Azure.SignalR.Protocol;
 using Microsoft.Azure.SignalR.Tests.Common;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 using Moq;
 
@@ -342,6 +349,193 @@ public class RefreshHandlerFacts
                 && claims.Single().Type == "tenant"
                 && claims.Single().Value == "contoso"),
             Constants.Periods.DefaultAccessTokenLifetime), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProcessAsync_MultipleRoutesForSameHub_UsesMatchedEndpointOptions(bool mapDisabledRouteFirst)
+    {
+        var shortMaxExpiration = TimeSpan.FromMinutes(5);
+        var longMaxExpiration = TimeSpan.FromMinutes(15);
+        var ticketLifetime = TimeSpan.FromMinutes(30);
+        var allowCallbackCount = 0;
+        var rejectCallbackCount = 0;
+        DateTimeOffset? capturedAllowExpiration = null;
+        DateTimeOffset? capturedRejectExpiration = null;
+
+        var manager = new FakeServiceConnectionManager<TestHub>();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Services
+            .AddAuthentication(MultiRouteRefreshAuthHandler.SchemeName)
+            .AddScheme<AuthenticationSchemeOptions, MultiRouteRefreshAuthHandler>(MultiRouteRefreshAuthHandler.SchemeName, static _ => { });
+        builder.Services.AddAuthorization();
+        builder.Services.AddSignalR().AddAzureSignalR(options =>
+        {
+            options.ConnectionString = ConnectionString;
+            options.AccessTokenLifetime = TimeSpan.FromDays(1);
+        });
+        builder.Services.AddSingleton<IServiceConnectionManager<TestHub>>(manager);
+        builder.Services.AddSingleton<IServiceConnectionFactory>(new TestServiceConnectionFactory());
+
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+
+        void MapDisabledRoute()
+        {
+            app.MapHub<TestHub>("/hub-disabled", options =>
+            {
+                options.EnableAuthenticationRefresh = false;
+                options.OnAuthenticationRefresh = _ => throw new InvalidOperationException("Disabled route callback must not run.");
+            });
+        }
+
+        void MapEnabledRoutes()
+        {
+            app.MapHub<TestHub>("/hub-allow", options =>
+            {
+                options.EnableAuthenticationRefresh = true;
+                options.MaximumAuthenticationExpiration = shortMaxExpiration;
+                options.CloseOnAuthenticationExpiration = true;
+                options.OnAuthenticationRefresh = refreshContext =>
+                {
+                    allowCallbackCount++;
+                    capturedAllowExpiration = refreshContext.NewExpiration;
+                    return Task.FromResult(true);
+                };
+            });
+
+            app.MapHub<TestHub>("/hub-reject", options =>
+            {
+                options.EnableAuthenticationRefresh = true;
+                options.MaximumAuthenticationExpiration = longMaxExpiration;
+                options.CloseOnAuthenticationExpiration = false;
+                options.OnAuthenticationRefresh = refreshContext =>
+                {
+                    rejectCallbackCount++;
+                    capturedRejectExpiration = refreshContext.NewExpiration;
+                    return Task.FromResult(false);
+                };
+            });
+        }
+
+        if (mapDisabledRouteFirst)
+        {
+            MapDisabledRoute();
+            MapEnabledRoutes();
+        }
+        else
+        {
+            MapEnabledRoutes();
+            MapDisabledRoute();
+        }
+
+        await app.StartAsync();
+        var endpoint = app.Services.GetRequiredService<IServiceEndpointManager>().GetEndpoints(nameof(TestHub)).Single();
+        manager.ClaimsResult = new GetConnectionClaimsResult(AckStatus.Ok, new[] { new Claim("tenant", "previous-tenant") }, endpoint);
+        manager.RefreshResult = new RefreshAuthResult(AckStatus.Ok, new[] { new Claim("tenant", "runtime-tenant") }, endpoint);
+
+        using var client = app.GetTestClient();
+        var ticketExpiresUtc = DateTimeOffset.UtcNow.Add(ticketLifetime);
+
+        using (var disabledResponse = await SendRefreshRequestAsync(client, "/hub-disabled/refresh", ticketExpiresUtc))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, disabledResponse.StatusCode);
+            Assert.Equal(0, allowCallbackCount);
+            Assert.Equal(0, rejectCallbackCount);
+            Assert.Equal(0, manager.GetClaimsCallCount);
+            Assert.Equal(0, manager.RefreshCallCount);
+        }
+
+        // Also verify RefreshHandler directly rejects an endpoint whose HttpConnectionDispatcherOptions has EnableAuthenticationRefresh = false,
+        // even when another route for the same hub has EnableAuthenticationRefresh = true.
+        var disabledEndpoint = app.Services
+            .GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>()
+            .Endpoints
+            .First(e => e.DisplayName?.Contains("/hub-disabled", StringComparison.Ordinal) == true);
+        var directDisabledContext = CreateContext();
+        directDisabledContext.SetEndpoint(disabledEndpoint);
+        await app.Services.GetRequiredService<RefreshHandler<TestHub>>().ProcessAsync(directDisabledContext);
+        Assert.Equal(StatusCodes.Status404NotFound, directDisabledContext.Response.StatusCode);
+        Assert.Equal("refresh_disabled", await ReadErrorAsync(directDisabledContext));
+
+        using (var rejectResponse = await SendRefreshRequestAsync(client, "/hub-reject/refresh", ticketExpiresUtc))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, rejectResponse.StatusCode);
+            using var doc = JsonDocument.Parse(await rejectResponse.Content.ReadAsStringAsync());
+            Assert.Equal("permission_change_rejected", doc.RootElement.GetProperty("error").GetString());
+            Assert.Equal(0, allowCallbackCount);
+            Assert.Equal(1, rejectCallbackCount);
+            Assert.NotNull(capturedRejectExpiration);
+            Assert.InRange(capturedRejectExpiration.Value - DateTimeOffset.UtcNow, longMaxExpiration - TimeSpan.FromSeconds(10), longMaxExpiration + TimeSpan.FromSeconds(2));
+            Assert.Equal(1, manager.GetClaimsCallCount);
+            Assert.Equal(0, manager.RefreshCallCount);
+        }
+
+        using (var allowResponse = await SendRefreshRequestAsync(client, "/hub-allow/refresh", ticketExpiresUtc))
+        {
+            Assert.Equal(HttpStatusCode.OK, allowResponse.StatusCode);
+            Assert.Equal(1, allowCallbackCount);
+            Assert.Equal(1, rejectCallbackCount);
+            Assert.NotNull(capturedAllowExpiration);
+            Assert.InRange(capturedAllowExpiration.Value - DateTimeOffset.UtcNow, shortMaxExpiration - TimeSpan.FromSeconds(10), shortMaxExpiration + TimeSpan.FromSeconds(2));
+            Assert.Equal(2, manager.GetClaimsCallCount);
+            Assert.Equal(1, manager.RefreshCallCount);
+            Assert.InRange(manager.RefreshMessage.ExpireTime - DateTimeOffset.UtcNow, shortMaxExpiration - TimeSpan.FromSeconds(10), shortMaxExpiration + TimeSpan.FromSeconds(2));
+            Assert.Contains(manager.RefreshMessage.Claims, c => c.Type == Constants.ClaimType.CloseOnAuthExpiration && c.Value == "true");
+            var allowAuthExp = DateTimeOffset.FromUnixTimeSeconds(long.Parse(
+                Assert.Single(manager.RefreshMessage.Claims, c => c.Type == Constants.ClaimType.AuthExpiresOn).Value,
+                CultureInfo.InvariantCulture));
+            Assert.InRange(allowAuthExp - DateTimeOffset.UtcNow, shortMaxExpiration - TimeSpan.FromSeconds(10), shortMaxExpiration + TimeSpan.FromSeconds(2));
+
+            using var doc = JsonDocument.Parse(await allowResponse.Content.ReadAsStringAsync());
+            var tokenLifetimeSeconds = doc.RootElement.GetProperty("tokenLifetimeSeconds").GetInt32();
+            Assert.InRange(tokenLifetimeSeconds, (int)shortMaxExpiration.TotalSeconds - 10, (int)shortMaxExpiration.TotalSeconds);
+        }
+    }
+
+    private static Task<HttpResponseMessage> SendRefreshRequestAsync(HttpClient client, string requestUri, DateTimeOffset expiresUtc)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, requestUri);
+        request.Headers.Add("X-SignalR-Connection-Token", "connection-token");
+        request.Headers.Add(MultiRouteRefreshAuthHandler.ExpiresHeaderName, expiresUtc.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
+        return client.SendAsync(request);
+    }
+
+    private sealed class MultiRouteRefreshAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
+    {
+        public const string SchemeName = "MultiRouteRefreshTestAuth";
+        public const string ExpiresHeaderName = "X-Test-Expires";
+
+        public MultiRouteRefreshAuthHandler(
+            IOptionsMonitor<AuthenticationSchemeOptions> options,
+            ILoggerFactory logger,
+            UrlEncoder encoder)
+            : base(options, logger, encoder)
+        {
+        }
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            if (!Request.Headers.TryGetValue(ExpiresHeaderName, out var rawExpires)
+                || !long.TryParse(rawExpires.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds))
+            {
+                return Task.FromResult(AuthenticateResult.NoResult());
+            }
+
+            var identity = new ClaimsIdentity(
+                new[] { new Claim(ClaimTypes.NameIdentifier, "alice"), new Claim("tenant", "fabrikam") },
+                SchemeName);
+            var properties = new AuthenticationProperties
+            {
+                ExpiresUtc = DateTimeOffset.FromUnixTimeSeconds(unixSeconds),
+            };
+            var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), properties, SchemeName);
+            return Task.FromResult(AuthenticateResult.Success(ticket));
+        }
     }
 
     private static async Task<Fixture> CreateFixtureAsync(

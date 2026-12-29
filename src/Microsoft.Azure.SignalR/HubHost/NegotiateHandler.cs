@@ -128,11 +128,12 @@ internal class NegotiateHandler<THub> where THub : Hub
 
         TimeSpan? accessTokenLifetime = null;
 #if NET11_0_OR_GREATER
-        if (_dispatcherOptions.EnableAuthenticationRefresh
+        var dispatcherOptions = GetDispatcherOptions(context);
+        if (dispatcherOptions.EnableAuthenticationRefresh
             && context.User?.Identity?.IsAuthenticated == true
             && !HasWindowsIdentity(context.User))
         {
-            accessTokenLifetime = ComputeAccessTokenLifetime(GetAuthenticationExpiresOn(context));
+            accessTokenLifetime = ComputeAccessTokenLifetime(GetAuthenticationExpiresOn(context, dispatcherOptions));
         }
 #endif
 
@@ -199,13 +200,13 @@ internal class NegotiateHandler<THub> where THub : Hub
         return seconds <= 0 ? 0 : (seconds > int.MaxValue ? int.MaxValue : (int)seconds);
     }
 
-    private DateTimeOffset? GetAuthenticationExpiresOn(HttpContext context)
+    private static DateTimeOffset? GetAuthenticationExpiresOn(HttpContext context, HttpConnectionDispatcherOptions dispatcherOptions)
     {
         var authResultFeature = context.Features.Get<IAuthenticateResultFeature>();
         var expiration = authResultFeature?.AuthenticateResult?.Succeeded == true
             ? authResultFeature.AuthenticateResult.Properties.ExpiresUtc
             : null;
-        if (_dispatcherOptions.MaximumAuthenticationExpiration is not { } maximum)
+        if (dispatcherOptions.MaximumAuthenticationExpiration is not { } maximum)
         {
             return expiration;
         }
@@ -233,15 +234,16 @@ internal class NegotiateHandler<THub> where THub : Hub
         return false;
     }
 
-    internal bool IsAuthenticationRefreshEnabled => _dispatcherOptions.EnableAuthenticationRefresh;
+    internal bool IsAuthenticationRefreshEnabled(HttpContext context) =>
+        GetDispatcherOptions(context).EnableAuthenticationRefresh;
 
-
-    internal Func<AuthenticationRefreshContext, Task<bool>> AuthenticationRefreshCallback => _dispatcherOptions.OnAuthenticationRefresh;
+    internal Func<AuthenticationRefreshContext, Task<bool>> GetAuthenticationRefreshCallback(HttpContext context) =>
+        GetDispatcherOptions(context).OnAuthenticationRefresh;
 
     internal Claim[] BuildRefreshClaims(HttpContext context) => BuildClaims(context).ToArray();
 
     internal DateTimeOffset GetRefreshExpiration(HttpContext context) =>
-        GetAuthenticationExpiresOn(context) ?? DateTimeOffset.MaxValue;
+        GetAuthenticationExpiresOn(context, GetDispatcherOptions(context)) ?? DateTimeOffset.MaxValue;
 #endif
 
     private static string GetOriginalPath(string path)
@@ -274,13 +276,14 @@ internal class NegotiateHandler<THub> where THub : Hub
         var closeOnAuthenticationExpiration = false;
         var authenticationExpiresOn = default(DateTimeOffset?);
 #if NET6_0_OR_GREATER
-        closeOnAuthenticationExpiration = _dispatcherOptions.CloseOnAuthenticationExpiration;
+        var dispatcherOptions = GetDispatcherOptions(context);
+        closeOnAuthenticationExpiration = dispatcherOptions.CloseOnAuthenticationExpiration;
         var authResultFeature = context.Features.Get<IAuthenticateResultFeature>();
         if (authResultFeature != null && authResultFeature.AuthenticateResult != null && authResultFeature.AuthenticateResult.Succeeded)
         {
 #if NET11_0_OR_GREATER
-            authenticationExpiresOn = _dispatcherOptions.EnableAuthenticationRefresh
-                ? GetAuthenticationExpiresOn(context)
+            authenticationExpiresOn = dispatcherOptions.EnableAuthenticationRefresh
+                ? GetAuthenticationExpiresOn(context, dispatcherOptions)
                 : authResultFeature.AuthenticateResult.Properties.ExpiresUtc;
 #else
             authenticationExpiresOn = authResultFeature.AuthenticateResult.Properties.ExpiresUtc;
@@ -346,6 +349,9 @@ internal class NegotiateHandler<THub> where THub : Hub
     }
 
 #if NET6_0_OR_GREATER
+    private HttpConnectionDispatcherOptions GetDispatcherOptions(HttpContext context) =>
+        context?.GetEndpoint()?.Metadata.GetMetadata<HttpConnectionDispatcherOptions>() ?? _dispatcherOptions;
+
     private static HttpConnectionDispatcherOptions GetDispatcherOptions(EndpointDataSource source, Type hubType)
     {
         foreach (var endpoint in source.Endpoints)
