@@ -145,7 +145,6 @@ public class RefreshAuthE2ETests
                 {
                     AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
                     UserId = UserId,
-                    Claims = Array.Empty<Claim>(),
                 }).OrTimeout();
 
             Assert.False(string.IsNullOrEmpty(refreshResult.AccessToken));
@@ -169,7 +168,8 @@ public class RefreshAuthE2ETests
     [ConditionalTheory]
     [SkipIfConnectionStringNotPresent]
     [MemberData(nameof(TransportTypes))]
-    public async Task TestRefreshConnectionAuthenticationWithoutClaims(ServiceTransportType serviceTransportType)
+    public async Task TestRefreshConnectionAuthenticationWithoutClaimsRejectsClaimedConnection(
+        ServiceTransportType serviceTransportType)
     {
         var initialMarker = $"initial-{Guid.NewGuid():N}";
         using var serviceManager = GenerateServiceManager(serviceTransportType);
@@ -193,19 +193,68 @@ public class RefreshAuthE2ETests
             var connectionId = connection.ConnectionId;
             var connectionToken = await tokenCapture.ConnectionToken.OrTimeout();
 
-            var refreshResult = await hubContext.RefreshConnectionAuthenticationAsync(
-                connectionToken,
-                new RefreshConnectionAuthenticationOptions
-                {
-                    AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
-                }).OrTimeout();
+            await Assert.ThrowsAsync<AzureSignalRConnectionUserMismatchException>(() =>
+                hubContext.RefreshConnectionAuthenticationAsync(
+                    connectionToken,
+                    new RefreshConnectionAuthenticationOptions
+                    {
+                        AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
+                    }).OrTimeout());
 
-            Assert.False(string.IsNullOrEmpty(refreshResult.AccessToken));
-            Assert.InRange(refreshResult.TokenLifetimeSeconds, 1, 600);
             Assert.Equal(connectionId, connection.ConnectionId);
 
             var claims = await hubContext.GetConnectionClaimsAsync(connectionToken).OrTimeout();
             Assert.Contains(claims.Claims, c => c.Type == MarkerClaimType && c.Value == initialMarker);
+        }
+        finally
+        {
+            try
+            {
+                await connection.DisposeAsync();
+            }
+            finally
+            {
+                await hubContext.DisposeAsync();
+            }
+        }
+    }
+
+    [ConditionalTheory]
+    [SkipIfConnectionStringNotPresent]
+    [MemberData(nameof(TransportTypes))]
+    public async Task TestRefreshConnectionAuthenticationNameIdentifierCannotReplaceUserId(
+        ServiceTransportType serviceTransportType)
+    {
+        var initialMarker = $"initial-{Guid.NewGuid():N}";
+        using var serviceManager = GenerateServiceManager(serviceTransportType);
+        var hubContext = await serviceManager.CreateHubContextAsync(HubName, default);
+        var tokenCapture = new ConnectionTokenCaptureHandler();
+        var negotiation = await hubContext.NegotiateAsync(
+            new NegotiationOptions
+            {
+                UserId = UserId,
+                Claims = CreateClaims(UserId, "user", initialMarker),
+            },
+            default).OrTimeout();
+        var connection = CreateHubConnection(negotiation.Url, negotiation.AccessToken, tokenCapture);
+
+        try
+        {
+            await connection.StartAsync().OrTimeout();
+            var connectionToken = await tokenCapture.ConnectionToken.OrTimeout();
+
+            await Assert.ThrowsAsync<AzureSignalRConnectionUserMismatchException>(() =>
+                hubContext.RefreshConnectionAuthenticationAsync(
+                    connectionToken,
+                    new RefreshConnectionAuthenticationOptions
+                    {
+                        AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
+                        Claims = CreateClaims(UserId, "admin", $"rejected-{Guid.NewGuid():N}"),
+                    }).OrTimeout());
+
+            var claims = await hubContext.GetConnectionClaimsAsync(connectionToken).OrTimeout();
+            Assert.Contains(claims.Claims, claim => claim.Type == MarkerClaimType && claim.Value == initialMarker);
+            Assert.Contains(claims.Claims, claim => claim.Type == ClaimTypes.Role && claim.Value == "user");
         }
         finally
         {

@@ -136,10 +136,34 @@ namespace Microsoft.Azure.SignalR.Management.Tests
         }
 
         [Fact]
-        public async Task RefreshConnectionAuthenticationAsync_UserIdWithoutClaims_PreservesExistingClaims()
+        public async Task RefreshConnectionAuthenticationAsync_WithoutUserId_ProjectsIssuer()
         {
+            var claims = new[] { new Claim("iss", "https://issuer") };
+            IEnumerable<Claim> projectedClaims = null;
             _lifetimeManagerMock
-                .Setup(m => m.RefreshAuthAsync(ConnectionToken, DateTimeOffset.MaxValue, null, It.IsAny<CancellationToken>()))
+                .Setup(m => m.RefreshAuthAsync(ConnectionToken, DateTimeOffset.MaxValue, It.IsAny<IEnumerable<Claim>>(), It.IsAny<CancellationToken>()))
+                .Callback<string, DateTimeOffset, IEnumerable<Claim>, CancellationToken>((_, _, value, _) => projectedClaims = value)
+                .ReturnsAsync(new RefreshAuthResult(AckStatus.InternalServerError));
+            var hubContext = CreateHubContext();
+
+            await Assert.ThrowsAsync<AzureSignalRException>(
+                () => hubContext.RefreshConnectionAuthenticationAsync(ConnectionToken, new RefreshConnectionAuthenticationOptions
+                {
+                    Claims = claims,
+                }));
+
+            var projectedClaim = Assert.Single(projectedClaims);
+            Assert.Equal(Constants.ClaimType.AzureSignalRUserPrefix + "iss", projectedClaim.Type);
+            Assert.Equal("https://issuer", projectedClaim.Value);
+        }
+
+        [Fact]
+        public async Task RefreshConnectionAuthenticationAsync_UserIdWithoutClaims_ProjectsUserId()
+        {
+            IEnumerable<Claim> projectedClaims = null;
+            _lifetimeManagerMock
+                .Setup(m => m.RefreshAuthAsync(ConnectionToken, DateTimeOffset.MaxValue, It.IsAny<IEnumerable<Claim>>(), It.IsAny<CancellationToken>()))
+                .Callback<string, DateTimeOffset, IEnumerable<Claim>, CancellationToken>((_, _, value, _) => projectedClaims = value)
                 .ReturnsAsync(new RefreshAuthResult(AckStatus.InternalServerError));
             var hubContext = CreateHubContext();
 
@@ -149,9 +173,9 @@ namespace Microsoft.Azure.SignalR.Management.Tests
                     UserId = "alice",
                 }));
 
-            _lifetimeManagerMock.Verify(
-                m => m.RefreshAuthAsync(ConnectionToken, DateTimeOffset.MaxValue, null, It.IsAny<CancellationToken>()),
-                Times.Once);
+            var projectedClaim = Assert.Single(projectedClaims);
+            Assert.Equal(Constants.ClaimType.UserId, projectedClaim.Type);
+            Assert.Equal("alice", projectedClaim.Value);
         }
 
         [Theory]
@@ -196,7 +220,6 @@ namespace Microsoft.Azure.SignalR.Management.Tests
         [Fact]
         public async Task RefreshConnectionAuthenticationAsync_OkWithEmptyClaims_ThrowsAzureSignalRException()
         {
-            // An empty claim set (like a null one) can't mint a valid token — it would drop the connect-time asrs.s.* system claims. Reject it instead of minting a corrupt token.
             _lifetimeManagerMock
                 .Setup(m => m.RefreshAuthAsync(ConnectionToken, It.IsAny<DateTimeOffset>(), It.IsAny<IEnumerable<Claim>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new RefreshAuthResult(AckStatus.Ok, claims: Array.Empty<Claim>()));
