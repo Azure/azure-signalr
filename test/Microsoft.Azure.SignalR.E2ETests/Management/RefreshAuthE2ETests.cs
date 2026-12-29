@@ -222,6 +222,56 @@ public class RefreshAuthE2ETests
     [ConditionalTheory]
     [SkipIfConnectionStringNotPresent]
     [MemberData(nameof(TransportTypes))]
+    public async Task TestRefreshConnectionAuthenticationNameIdentifierCannotReplaceUserId(
+        ServiceTransportType serviceTransportType)
+    {
+        var initialMarker = $"initial-{Guid.NewGuid():N}";
+        using var serviceManager = GenerateServiceManager(serviceTransportType);
+        var hubContext = await serviceManager.CreateHubContextAsync(HubName, default);
+        var tokenCapture = new ConnectionTokenCaptureHandler();
+        var negotiation = await hubContext.NegotiateAsync(
+            new NegotiationOptions
+            {
+                UserId = UserId,
+                Claims = CreateClaims(UserId, "user", initialMarker),
+            },
+            default).OrTimeout();
+        var connection = CreateHubConnection(negotiation.Url, negotiation.AccessToken, tokenCapture);
+
+        try
+        {
+            await connection.StartAsync().OrTimeout();
+            var connectionToken = await tokenCapture.ConnectionToken.OrTimeout();
+
+            await Assert.ThrowsAsync<AzureSignalRConnectionUserMismatchException>(() =>
+                hubContext.RefreshConnectionAuthenticationAsync(
+                    connectionToken,
+                    new RefreshConnectionAuthenticationOptions
+                    {
+                        AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
+                        Claims = CreateClaims(UserId, "admin", $"rejected-{Guid.NewGuid():N}"),
+                    }).OrTimeout());
+
+            var claims = await hubContext.GetConnectionClaimsAsync(connectionToken).OrTimeout();
+            Assert.Contains(claims.Claims, claim => claim.Type == MarkerClaimType && claim.Value == initialMarker);
+            Assert.Contains(claims.Claims, claim => claim.Type == ClaimTypes.Role && claim.Value == "user");
+        }
+        finally
+        {
+            try
+            {
+                await connection.DisposeAsync();
+            }
+            finally
+            {
+                await hubContext.DisposeAsync();
+            }
+        }
+    }
+
+    [ConditionalTheory]
+    [SkipIfConnectionStringNotPresent]
+    [MemberData(nameof(TransportTypes))]
     public async Task TestRefreshConnectionAuthenticationRejectsDifferentUser(ServiceTransportType serviceTransportType)
     {
         var initialMarker = $"initial-{Guid.NewGuid():N}";
