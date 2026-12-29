@@ -22,6 +22,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Localization;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Azure.SignalR.Common;
@@ -585,6 +586,7 @@ public class NegotiateHandlerFacts
     {
         using var app = await CreateSignalRServerAppWithCloseOnAuthExpAsync(true);
         var httpContext = new DefaultHttpContext();
+        httpContext.SetEndpoint(GetHubEndpoint<Chat>(app));
         var expireUtc = DateTimeOffset.FromUnixTimeSeconds(0);
         httpContext.Features.Set(Mock.Of<IAuthenticateResultFeature>(f => f.AuthenticateResult == AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(), new AuthenticationProperties { ExpiresUtc = expireUtc }, "schema"))));
         var handler = app.Services.GetRequiredService<NegotiateHandler<Chat>>();
@@ -600,6 +602,7 @@ public class NegotiateHandlerFacts
     {
         using var app = await CreateSignalRServerAppWithCloseOnAuthExpAsync(false);
         var httpContext = new DefaultHttpContext();
+        httpContext.SetEndpoint(GetHubEndpoint<Chat>(app));
         var expireUtc = DateTimeOffset.FromUnixTimeSeconds(0);
         httpContext.Features.Set(Mock.Of<IAuthenticateResultFeature>(f => f.AuthenticateResult == AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(), new AuthenticationProperties { ExpiresUtc = expireUtc }, "schema"))));
         var handler = app.Services.GetRequiredService<NegotiateHandler<Chat>>();
@@ -611,11 +614,28 @@ public class NegotiateHandlerFacts
         await app.StopAsync();
     }
 
+    [Fact]
+    public async Task TestNegotiateHandlerUsesDefaultOptionsWhenContextHasNoEndpoint()
+    {
+        using var app = await CreateSignalRServerAppWithCloseOnAuthExpAsync(true);
+        var httpContext = new DefaultHttpContext();
+        var expireUtc = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+        httpContext.Features.Set(Mock.Of<IAuthenticateResultFeature>(f => f.AuthenticateResult == AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(), new AuthenticationProperties { ExpiresUtc = expireUtc }, "schema"))));
+        var handler = app.Services.GetRequiredService<NegotiateHandler<Chat>>();
+        var negotiateResponse = await handler.Process(httpContext);
+        var tokens = JwtTokenHelper.JwtHandler.ReadJwtToken(negotiateResponse.AccessToken);
+
+        Assert.DoesNotContain(tokens.Claims, c => c.Type == Constants.ClaimType.CloseOnAuthExpiration);
+        Assert.DoesNotContain(tokens.Claims, c => c.Type == Constants.ClaimType.AuthExpiresOn);
+        await app.StopAsync();
+    }
+
     [Theory]
     [MemberData(nameof(GetHttpContxtWithoutSuccessfulAuthExp))]
     public async Task TestNegotiateHandlerNotReturnCloseOnAuthExpClaimsWithoutAuthExp(HttpContext httpContext)
     {
         using var app = await CreateSignalRServerAppWithCloseOnAuthExpAsync(true);
+        httpContext.SetEndpoint(GetHubEndpoint<Chat>(app));
         var expireUtc = DateTimeOffset.FromUnixTimeSeconds(0);
         var handler = app.Services.GetRequiredService<NegotiateHandler<Chat>>();
         var negotiateResponse = await handler.Process(httpContext);
@@ -673,6 +693,7 @@ public class NegotiateHandlerFacts
             new[] { new Claim(ClaimTypes.NameIdentifier, DefaultUserId) },
             "TestAuth"));
         var httpContext = new DefaultHttpContext { User = principal };
+        httpContext.SetEndpoint(GetHubEndpoint<Chat>(app));
         httpContext.Features.Set(Mock.Of<IAuthenticateResultFeature>(feature =>
             feature.AuthenticateResult == AuthenticateResult.Success(new AuthenticationTicket(
                 principal,
@@ -775,6 +796,7 @@ public class NegotiateHandlerFacts
             new[] { new Claim(ClaimTypes.NameIdentifier, DefaultUserId) },
             "TestAuth"));
         var httpContext = new DefaultHttpContext { User = principal };
+        httpContext.SetEndpoint(GetHubEndpoint<Chat>(app));
         var properties = new AuthenticationProperties
         {
             ExpiresUtc = ticketLifetimeMinutes.HasValue
@@ -984,6 +1006,13 @@ public class NegotiateHandlerFacts
     }
 
 #if NET6_0_OR_GREATER
+    private static Endpoint GetHubEndpoint<THub>(WebApplication app) where THub : Hub =>
+        app.Services
+            .GetRequiredService<EndpointDataSource>()
+            .Endpoints
+            .First(endpoint => endpoint.Metadata.GetMetadata<HubMetadata>()?.HubType == typeof(THub)
+                && endpoint.Metadata.GetMetadata<HttpConnectionDispatcherOptions>() != null);
+
     private static async Task<WebApplication> CreateMultiRouteTestServerAppAsync(
         TimeSpan accessTokenLifetime,
         Action<WebApplication> mapEndpoints)

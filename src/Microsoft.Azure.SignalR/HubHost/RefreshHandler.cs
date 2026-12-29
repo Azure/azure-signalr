@@ -48,7 +48,7 @@ internal class RefreshHandler<THub> where THub : Hub
             return;
         }
 
-        if (!_negotiateHandler.IsAuthenticationRefreshEnabled(context))
+        if (!NegotiateHandler<THub>.IsAuthenticationRefreshEnabled(context))
         {
             await WriteErrorAsync(context, StatusCodes.Status404NotFound, "refresh_disabled");
             return;
@@ -74,13 +74,13 @@ internal class RefreshHandler<THub> where THub : Hub
             return;
         }
 
-        var newExpiration = _negotiateHandler.GetRefreshExpiration(context);
+        var newExpiration = NegotiateHandler<THub>.GetRefreshExpiration(context);
 
         // When an OnAuthenticationRefresh callback is configured, fetch PreviousUser from the runtime.
         // The endpoint that answers the read is remembered so the refresh below can be pinned to it
         // instead of fanning out to every endpoint a second time.
         HubServiceEndpoint owningEndpoint = null;
-        var callback = _negotiateHandler.GetAuthenticationRefreshCallback(context);
+        var callback = NegotiateHandler<THub>.GetAuthenticationRefreshCallback(context);
         if (callback != null)
         {
             var (claimsStatus, previousClaims, answeringEndpoint) = await _serviceConnectionManager.GetConnectionClaimsAsync(

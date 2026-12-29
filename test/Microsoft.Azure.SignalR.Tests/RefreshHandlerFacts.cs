@@ -21,7 +21,9 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Azure.SignalR.Protocol;
@@ -70,7 +72,7 @@ public class RefreshHandlerFacts
             } : null,
             manager);
         using var cancellation = new CancellationTokenSource();
-        var context = CreateContext();
+        var context = fixture.CreateContext();
         context.Request.Headers["X-SignalR-Connection-Token"] = connectionToken;
         context.RequestAborted = cancellation.Token;
         context.Features.Set(Mock.Of<IAuthenticateResultFeature>(feature =>
@@ -141,7 +143,7 @@ public class RefreshHandlerFacts
                 return Task.FromResult(true);
             },
             manager);
-        var context = CreateContext();
+        var context = fixture.CreateContext();
         context.Request.Headers.Remove("X-SignalR-Connection-Token");
         if (includeEmptyHeader)
         {
@@ -175,7 +177,7 @@ public class RefreshHandlerFacts
             manager);
         manager.RefreshResult = new RefreshAuthResult(
             AckStatus.Ok, new[] { new Claim("tenant", "runtime-tenant") }, fixture.Endpoint);
-        var context = CreateContext();
+        var context = fixture.CreateContext();
         context.Request.Headers["X-SignalR-Connection-Token"] = "header-connection-token";
         context.Request.QueryString = new QueryString("?id=query-connection-token");
 
@@ -212,7 +214,7 @@ public class RefreshHandlerFacts
                 return Task.FromResult(false);
             },
             manager);
-        var context = CreateContext();
+        var context = fixture.CreateContext();
 
         await fixture.Handler.ProcessAsync(context);
 
@@ -236,7 +238,7 @@ public class RefreshHandlerFacts
         await using var fixture = await CreateFixtureAsync(
             callback: _ => throw new InvalidOperationException("Test callback failure."),
             manager);
-        var context = CreateContext();
+        var context = fixture.CreateContext();
 
         await fixture.Handler.ProcessAsync(context);
 
@@ -258,7 +260,7 @@ public class RefreshHandlerFacts
         await using var fixture = await CreateFixtureAsync(
             callback: _ => Task.FromResult(true),
             manager);
-        var context = CreateContext();
+        var context = fixture.CreateContext();
 
         await fixture.Handler.ProcessAsync(context);
 
@@ -279,7 +281,7 @@ public class RefreshHandlerFacts
             RefreshResult = new RefreshAuthResult((AckStatus)status),
         };
         await using var fixture = await CreateFixtureAsync(manager: manager);
-        var context = CreateContext();
+        var context = fixture.CreateContext();
 
         await fixture.Handler.ProcessAsync(context);
 
@@ -302,7 +304,7 @@ public class RefreshHandlerFacts
             1 => new RefreshAuthResult(AckStatus.Ok, Array.Empty<Claim>(), fixture.Endpoint),
             _ => new RefreshAuthResult(AckStatus.Ok, new[] { new Claim("tenant", "contoso") }, owningEndpoint: null),
         };
-        var context = CreateContext();
+        var context = fixture.CreateContext();
 
         await fixture.Handler.ProcessAsync(context);
 
@@ -335,7 +337,7 @@ public class RefreshHandlerFacts
             AckStatus.Ok,
             new[] { new Claim("tenant", "contoso") },
             failingEndpoint);
-        var context = CreateContext();
+        var context = fixture.CreateContext();
 
         await fixture.Handler.ProcessAsync(context);
 
@@ -453,14 +455,20 @@ public class RefreshHandlerFacts
         // Also verify RefreshHandler directly rejects an endpoint whose HttpConnectionDispatcherOptions has EnableAuthenticationRefresh = false,
         // even when another route for the same hub has EnableAuthenticationRefresh = true.
         var disabledEndpoint = app.Services
-            .GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>()
+            .GetRequiredService<EndpointDataSource>()
             .Endpoints
             .First(e => e.DisplayName?.Contains("/hub-disabled", StringComparison.Ordinal) == true);
-        var directDisabledContext = CreateContext();
-        directDisabledContext.SetEndpoint(disabledEndpoint);
+        var directDisabledContext = CreateContext(disabledEndpoint);
         await app.Services.GetRequiredService<RefreshHandler<TestHub>>().ProcessAsync(directDisabledContext);
         Assert.Equal(StatusCodes.Status404NotFound, directDisabledContext.Response.StatusCode);
         Assert.Equal("refresh_disabled", await ReadErrorAsync(directDisabledContext));
+
+        // Also verify that an HttpContext with no matched Endpoint falls back to new HttpConnectionDispatcherOptions()
+        // rather than borrowing options from another registered route.
+        var unmatchedContext = CreateContext(endpoint: null);
+        await app.Services.GetRequiredService<RefreshHandler<TestHub>>().ProcessAsync(unmatchedContext);
+        Assert.Equal(StatusCodes.Status404NotFound, unmatchedContext.Response.StatusCode);
+        Assert.Equal("refresh_disabled", await ReadErrorAsync(unmatchedContext));
 
         using (var rejectResponse = await SendRefreshRequestAsync(client, "/hub-reject/refresh", ticketExpiresUtc))
         {
@@ -561,12 +569,21 @@ public class RefreshHandlerFacts
         });
         await app.StartAsync();
         var endpoint = app.Services.GetRequiredService<IServiceEndpointManager>().GetEndpoints(nameof(TestHub)).Single();
-        return new Fixture(app, app.Services.GetRequiredService<RefreshHandler<TestHub>>(), manager, endpoint);
+        var routeEndpoint = app.Services
+            .GetRequiredService<EndpointDataSource>()
+            .Endpoints
+            .First(e => e.Metadata.GetMetadata<HubMetadata>()?.HubType == typeof(TestHub)
+                && e.Metadata.GetMetadata<HttpConnectionDispatcherOptions>() != null);
+        return new Fixture(app, app.Services.GetRequiredService<RefreshHandler<TestHub>>(), manager, endpoint, routeEndpoint);
     }
 
-    private static DefaultHttpContext CreateContext()
+    private static DefaultHttpContext CreateContext(Endpoint endpoint = null)
     {
         var context = new DefaultHttpContext();
+        if (endpoint is not null)
+        {
+            context.SetEndpoint(endpoint);
+        }
         context.Request.Method = HttpMethods.Post;
         context.Request.Headers["X-SignalR-Connection-Token"] = "connection-token";
         context.Response.Body = new MemoryStream();
@@ -586,17 +603,20 @@ public class RefreshHandlerFacts
     private sealed class Fixture : IAsyncDisposable
     {
         private readonly WebApplication _app;
+        private readonly Endpoint _routeEndpoint;
 
         public Fixture(
             WebApplication app,
             RefreshHandler<TestHub> handler,
             FakeServiceConnectionManager<TestHub> manager,
-            HubServiceEndpoint endpoint)
+            HubServiceEndpoint endpoint,
+            Endpoint routeEndpoint)
         {
             _app = app;
             Handler = handler;
             Manager = manager;
             Endpoint = endpoint;
+            _routeEndpoint = routeEndpoint;
         }
 
         public RefreshHandler<TestHub> Handler { get; }
@@ -604,6 +624,8 @@ public class RefreshHandlerFacts
         public FakeServiceConnectionManager<TestHub> Manager { get; }
 
         public HubServiceEndpoint Endpoint { get; }
+
+        public DefaultHttpContext CreateContext() => RefreshHandlerFacts.CreateContext(_routeEndpoint);
 
         public ValueTask DisposeAsync() => _app.DisposeAsync();
     }

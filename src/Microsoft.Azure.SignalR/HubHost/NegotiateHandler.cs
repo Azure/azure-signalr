@@ -14,7 +14,6 @@ using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Localization;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Azure.SignalR.Common;
 using Microsoft.Extensions.Logging;
@@ -59,7 +58,7 @@ internal class NegotiateHandler<THub> where THub : Hub
     private readonly Func<HttpContext, HttpTransportType> _transportTypeDetector;
 
 #if NET6_0_OR_GREATER
-    private readonly HttpConnectionDispatcherOptions _dispatcherOptions;
+    private static readonly HttpConnectionDispatcherOptions DefaultDispatcherOptions = new();
 #endif
     private readonly ICultureFeatureManager _cultureFeatureManager;
 
@@ -73,9 +72,6 @@ internal class NegotiateHandler<THub> where THub : Hub
         IConnectionRequestIdProvider connectionRequestIdProvider,
         IOptions<ServiceOptions> options,
         IBlazorDetector blazorDetector,
-#if NET6_0_OR_GREATER
-        EndpointDataSource endpointDataSource,
-#endif
         ICultureFeatureManager cultureFeatureManager,
         ILogger<NegotiateHandler<THub>> logger)
     {
@@ -96,9 +92,6 @@ internal class NegotiateHandler<THub> where THub : Hub
         _customHandshakeTimeout = GetCustomHandshakeTimeout(hubOptions.Value.HandshakeTimeout ?? globalHubOptions.Value.HandshakeTimeout);
         _hubName = typeof(THub).Name;
         _accessTokenLifetime = options.Value.AccessTokenLifetime;
-#if NET6_0_OR_GREATER
-        _dispatcherOptions = GetDispatcherOptions(endpointDataSource, typeof(THub));
-#endif
         _cultureFeatureManager = cultureFeatureManager ?? throw new ArgumentNullException(nameof(cultureFeatureManager));
     }
 
@@ -234,15 +227,15 @@ internal class NegotiateHandler<THub> where THub : Hub
         return false;
     }
 
-    internal bool IsAuthenticationRefreshEnabled(HttpContext context) =>
+    internal static bool IsAuthenticationRefreshEnabled(HttpContext context) =>
         GetDispatcherOptions(context).EnableAuthenticationRefresh;
 
-    internal Func<AuthenticationRefreshContext, Task<bool>> GetAuthenticationRefreshCallback(HttpContext context) =>
+    internal static Func<AuthenticationRefreshContext, Task<bool>> GetAuthenticationRefreshCallback(HttpContext context) =>
         GetDispatcherOptions(context).OnAuthenticationRefresh;
 
     internal Claim[] BuildRefreshClaims(HttpContext context) => BuildClaims(context).ToArray();
 
-    internal DateTimeOffset GetRefreshExpiration(HttpContext context) =>
+    internal static DateTimeOffset GetRefreshExpiration(HttpContext context) =>
         GetAuthenticationExpiresOn(context, GetDispatcherOptions(context)) ?? DateTimeOffset.MaxValue;
 #endif
 
@@ -349,26 +342,8 @@ internal class NegotiateHandler<THub> where THub : Hub
     }
 
 #if NET6_0_OR_GREATER
-    private HttpConnectionDispatcherOptions GetDispatcherOptions(HttpContext context) =>
-        context?.GetEndpoint()?.Metadata.GetMetadata<HttpConnectionDispatcherOptions>() ?? _dispatcherOptions;
-
-    private static HttpConnectionDispatcherOptions GetDispatcherOptions(EndpointDataSource source, Type hubType)
-    {
-        foreach (var endpoint in source.Endpoints)
-        {
-            var metaData = endpoint.Metadata;
-            if (metaData.GetMetadata<HubMetadata>()?.HubType == hubType)
-            {
-                var options = metaData.GetMetadata<HttpConnectionDispatcherOptions>();
-                if (options != null)
-                {
-                    return options;
-                }
-            }
-        }
-        // It's not expected to go here in production environment. Return a value for test.
-        return new();
-    }
+    private static HttpConnectionDispatcherOptions GetDispatcherOptions(HttpContext context) =>
+        context?.GetEndpoint()?.Metadata.GetMetadata<HttpConnectionDispatcherOptions>() ?? DefaultDispatcherOptions;
 #endif
 
     private static class Log
