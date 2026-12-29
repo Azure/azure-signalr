@@ -145,7 +145,6 @@ public class RefreshAuthE2ETests
                 {
                     AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
                     UserId = UserId,
-                    Claims = Array.Empty<Claim>(),
                 }).OrTimeout();
 
             Assert.False(string.IsNullOrEmpty(refreshResult.AccessToken));
@@ -169,7 +168,8 @@ public class RefreshAuthE2ETests
     [ConditionalTheory]
     [SkipIfConnectionStringNotPresent]
     [MemberData(nameof(TransportTypes))]
-    public async Task TestRefreshConnectionAuthenticationWithoutClaims(ServiceTransportType serviceTransportType)
+    public async Task TestRefreshConnectionAuthenticationWithoutClaimsRejectsClaimedConnection(
+        ServiceTransportType serviceTransportType)
     {
         var initialMarker = $"initial-{Guid.NewGuid():N}";
         using var serviceManager = GenerateServiceManager(serviceTransportType);
@@ -193,15 +193,14 @@ public class RefreshAuthE2ETests
             var connectionId = connection.ConnectionId;
             var connectionToken = await tokenCapture.ConnectionToken.OrTimeout();
 
-            var refreshResult = await hubContext.RefreshConnectionAuthenticationAsync(
-                connectionToken,
-                new RefreshConnectionAuthenticationOptions
-                {
-                    AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
-                }).OrTimeout();
+            await Assert.ThrowsAsync<AzureSignalRConnectionUserMismatchException>(() =>
+                hubContext.RefreshConnectionAuthenticationAsync(
+                    connectionToken,
+                    new RefreshConnectionAuthenticationOptions
+                    {
+                        AuthenticationExpiresOn = DateTimeOffset.UtcNow.AddMinutes(10),
+                    }).OrTimeout());
 
-            Assert.False(string.IsNullOrEmpty(refreshResult.AccessToken));
-            Assert.InRange(refreshResult.TokenLifetimeSeconds, 1, 600);
             Assert.Equal(connectionId, connection.ConnectionId);
 
             var claims = await hubContext.GetConnectionClaimsAsync(connectionToken).OrTimeout();

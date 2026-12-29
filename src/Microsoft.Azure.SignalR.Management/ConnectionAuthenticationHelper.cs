@@ -75,12 +75,12 @@ internal static class ConnectionAuthenticationHelper
         var claims = options.Claims;
         if (claims == null)
         {
-            return null;
+            return options.UserId == null
+                ? null
+                : ClaimsUtility.BuildJwtClaims(null, options.UserId, claimsProvider: null);
         }
 
-        return options.UserId == null
-            ? claims
-            : ClaimsUtility.BuildJwtClaims(null, options.UserId, () => claims);
+        return ClaimsUtility.BuildJwtClaims(null, options.UserId, () => claims);
     }
 
     private static TimeSpan ComputeAccessTokenLifetime(IReadOnlyList<Claim> claims, DateTimeOffset requestedExpireTime, TimeSpan configuredTokenLifetime)
