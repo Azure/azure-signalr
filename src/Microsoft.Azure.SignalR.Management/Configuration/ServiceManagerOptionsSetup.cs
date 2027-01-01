@@ -29,7 +29,7 @@ namespace Microsoft.Azure.SignalR.Management
                 var endpoints = _configuration.GetEndpoints(Constants.Keys.AzureSignalREndpointsKey).ToArray();
                 if (endpoints.Length > 0)
                 {
-                    options.ServiceEndpoints = endpoints;
+                    options.SetServiceEndpointsFromConfiguration(endpoints);
                 }
             }
         }

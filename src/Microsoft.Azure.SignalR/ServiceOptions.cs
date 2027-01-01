@@ -19,6 +19,8 @@ namespace Microsoft.Azure.SignalR;
 /// </summary>
 public class ServiceOptions : IServiceEndpointOptions
 {
+    private ServiceEndpoint[]? _endpoints;
+
     /// <summary>
     /// Gets or sets the access token generate algorithm, supports HmacSha256 or HmacSha512
     /// Default value is HmacSha256
@@ -79,8 +81,27 @@ public class ServiceOptions : IServiceEndpointOptions
 
     /// <summary>
     /// Gets or sets list of endpoints
+    /// When explicitly configured, this takes precedence over <see cref="ConnectionString"/>.
     /// </summary>
-    public ServiceEndpoint[]? Endpoints { get; set; }
+    public ServiceEndpoint[]? Endpoints
+    {
+        get => _endpoints;
+        set
+        {
+            _endpoints = value;
+            EndpointsConfiguredExplicitly = value?.Length > 0;
+        }
+    }
+
+    internal bool EndpointsConfiguredExplicitly { get; private set; }
+
+    bool IServiceEndpointOptions.EndpointsConfiguredExplicitly => EndpointsConfiguredExplicitly;
+
+    internal void SetEndpointsFromConfiguration(ServiceEndpoint[]? endpoints)
+    {
+        _endpoints = endpoints;
+        EndpointsConfiguredExplicitly = false;
+    }
 
     /// <summary>
     /// Specifies if the client-connection assigned to this server can be migrated to another server.

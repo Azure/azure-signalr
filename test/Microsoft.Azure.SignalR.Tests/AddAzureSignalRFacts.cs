@@ -9,6 +9,7 @@ using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 
+using Azure.Identity;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Azure.SignalR.Common;
@@ -410,7 +411,7 @@ public class AddAzureSignalRFacts : VerifiableLoggedTest
     }
 
     [Theory]
-    [InlineData(DefaultValue, null, DefaultValue, 3)]
+    [InlineData(DefaultValue, null, DefaultValue, 2)]
     [InlineData(DefaultValue, CustomValue, CustomValue, 2)]
     [InlineData(null, CustomValue, CustomValue, 2)]
     [InlineData(null, null, null, 2)]
@@ -434,7 +435,6 @@ public class AddAzureSignalRFacts : VerifiableLoggedTest
                         o.ConnectionString = customValue;
                     }
 
-                    // The final endpoints merges this customize endpoints and connection string if specified
                     o.Endpoints = new[]
                     {
                         new ServiceEndpoint(CustomValue, EndpointType.Primary),
@@ -471,11 +471,6 @@ public class AddAzureSignalRFacts : VerifiableLoggedTest
             Assert.Contains(endpoints,
                 s => s.ConnectionString == SecondaryValue && s.EndpointType == EndpointType.Secondary);
 
-            if (expected != null)
-            {
-                Assert.Contains(endpoints,
-                    s => s.ConnectionString == expected && s.EndpointType == EndpointType.Primary);
-            }
         }
     }
 
@@ -528,6 +523,59 @@ public class AddAzureSignalRFacts : VerifiableLoggedTest
             });
             Assert.Equal($"Property '{propertyName}' value should be {validScope}.", e.Message);
         }
+    }
+
+    [Fact]
+    public async Task AddAzureSignalRExplicitEndpointsRemainAfterConfigurationReload()
+    {
+        var fallbackConnectionString = "Endpoint=https://fallback.service.signalr.net;AccessKey=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Azure:SignalR:ConnectionString"] = fallbackConnectionString,
+                ["Azure:SignalR:ConnectionString:1:secondary"] =
+                    "Endpoint=https://secondary.service.signalr.net;AccessKey=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+            })
+            .Build();
+        var explicitEndpoint = new ServiceEndpoint(
+            new Uri("https://explicit.service.signalr.net"),
+            new ManagedIdentityCredential());
+
+        using var serviceProvider = new ServiceCollection()
+            .AddSignalR()
+            .AddAzureSignalR(options => options.Endpoints = new[] { explicitEndpoint })
+            .Services
+            .AddSingleton<IConfiguration>(configuration)
+            .AddLogging()
+            .BuildServiceProvider();
+
+        var optionsMonitor = serviceProvider.GetRequiredService<IOptionsMonitor<ServiceOptions>>();
+        var manager = serviceProvider.GetRequiredService<IServiceEndpointManager>();
+        var reloaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = optionsMonitor.OnChange((_, _) => reloaded.TrySetResult(true));
+
+        Assert.Single(manager.Endpoints);
+        Assert.Same(explicitEndpoint, manager.Endpoints.Keys.Single());
+
+        configuration["Azure:SignalR:ConnectionString"] =
+            "Endpoint=https://reloaded-fallback.service.signalr.net;AccessKey=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        configuration["Azure:SignalR:ConnectionString:1:secondary"] =
+            "Endpoint=https://reloaded-secondary.service.signalr.net;AccessKey=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        if (configuration is IConfigurationRoot root)
+        {
+            root.Reload();
+        }
+
+        await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        for (var i = 0; i < 100 && manager.Endpoints.Keys.SingleOrDefault() != explicitEndpoint; i++)
+        {
+            await Task.Delay(10);
+        }
+
+        var endpoint = Assert.Single(manager.Endpoints.Keys);
+        Assert.Same(explicitEndpoint, endpoint);
+        Assert.Null(endpoint.ConnectionString);
     }
 
     [Fact(Skip = "Manual run for CI stable")]

@@ -32,7 +32,7 @@ internal abstract class ServiceEndpointManagerBase : IServiceEndpointManager
     }
 
     protected ServiceEndpointManagerBase(IServiceEndpointOptions options, ILogger logger)
-        : this(ServiceEndpointUtility.Merge(options.ConnectionString, options.Endpoints), logger)
+        : this(ServiceEndpointUtility.Resolve(options.ConnectionString, options.Endpoints, options.EndpointsConfiguredExplicitly), logger)
     {
     }
 

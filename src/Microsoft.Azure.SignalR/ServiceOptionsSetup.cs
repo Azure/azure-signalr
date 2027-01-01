@@ -32,7 +32,7 @@ namespace Microsoft.Azure.SignalR
             var configuration = ParseConfiguration(_connectionName);
 
             options.ConnectionString = configuration.ConnectionString;
-            options.Endpoints = configuration.Endpoints;
+            options.SetEndpointsFromConfiguration(configuration.Endpoints);
             options.ApplicationName = configuration.AppName;
 
             var configurableOption = configuration.configurableOptions;
